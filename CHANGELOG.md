@@ -1,6 +1,25 @@
 # Chalkboard changelog
 All notable changes for every update of Chalkboard are recorded in this file.
 
+## [v3.2.0 Fourier](https://github.com/Zushah/Chalkboard/releases/tag/v3.2.0) | 2026-11-30
+The twenty-second release of Chalkboard.
+Commits: [`v3.1.0...v3.2.0`](https://github.com/Zushah/Chalkboard/compare/v3.1.0...v3.2.0)
+- Added partial differential equations (with the new `ChalkboardPDE` type) to `diff.init`, `diff.solve`, and `diff.solveAdaptive`, and added `diff.snapshot` which returns one field of a partial differential equation's solution at a given time, shaped like its grid.
+- Added steady states of partial differential equations, added the implicit methods for stiff ordinary and partial differential equations, and added `diff.snapshot` which returns one field of a partial differential equation's solution at a given time, shaped like its grid.
+- Added `diff.heat`, `diff.wave`, `diff.advection`, `diff.advectionDiffusion`, `diff.Laplace`, `diff.Poisson`, `diff.Burgers`, `diff.FisherKPP`, `diff.AllenCahn`, `diff.GrayScott`, `diff.FitzHughNagumo`, `diff.Schrodinger`, and `diff.sineGordon` which define their namesake partial differential equations in one or two dimensions.
+- Added `plot.pde` which plots the solution of a partial differential equation as a curve in one dimension or a heat map in two dimensions.
+- Added `plot.colormap` and `plot.colorpalette` which return colors from ten built-in color maps, three built-in color palettes, or custom ones, and added `plot.colorpaletteConfig` which sets a color palette that plots use for anything that isn't given an explicit color.
+- Changed all of the plotting functions for curves, data, solutions, and fields to have the new `colormap`, `colorby`, and `colorrange` options which allow them to be colored by the new color map features.
+- Changed `diff.solve` and `diff.solveAdaptive` to have the new `frames` option which sets how many samples of the solution are stored.
+- Changed `plot.definition` to color complex functions by their magnitudes (as lightness) as well as their arguments (as hues) by default, where `colorby: "argument"` gives the old coloring.
+- Changed `matr.cofactor` and `matr.adjugate` to calculate the cofactor and adjugate matrices of a matrix, and removed their `row` and `col` parameters, instead of calculating a minor matrix.
+- Changed `matr.det` to be about 99.97% faster (1111.1ms → 0.3ms for ten calls on a 10x10 matrix), `matr.normalize` to be about 99.12% faster (1463.1ms → 12.9ms for a hundred calls on a 30x30 matrix), and `matr.pow` to be about 97.96% faster (1265.0ms → 25.8ms for a hundred calls of the thousandth power of a 10x10 matrix).
+- Fixed `matr.QRdecomp` which was returning `NaN` entries or throwing errors for matrices such as identity matrices, fixed `matr.Gaussian`, `matr.rank`, and `matr.rowspace` which were modifying their input matrices, fixed `matr.Gaussian`, `matr.rank`, `matr.rowspace`, `matr.colspace`, `matr.nullspace`, `matr.isInvertible`, `matr.invert`, and `matr.solve` which were mishandling floating-point roundoff, fixed `matr.nullspace` which was returning zero vectors instead of a basis, and fixed `matr.perm`, `matr.norm`, `matr.normsq`, `matr.eigenvalue`, `matr.eigenvector`, `matr.LUdecomp`, `matr.colspace`, and `matr.cols` which were returning incorrect results, `NaN`, or errors in various edge cases.
+- Fixed `stat.regression` which was fitting polynomials inaccurately and returning `NaN` for polynomials of degree 0.
+- Fixed `comp.sqrt` which was returning 0 for the square root of every negative real number.
+- Fixed `diff.at` and `diff.sample` which were returning incorrect values for solutions integrated backward in time, and fixed `diff.solveAdaptive` which could overshoot its final time.
+- Fixed `plot.definition` and `plot.field` which were drawing complex functions and vector fields upside down.
+
 ## [v3.1.0 Ricci](https://github.com/Zushah/Chalkboard/releases/tag/v3.1.0) | 2026-11-02
 The twenty-first release of Chalkboard.
 Commits: [`v3.0.5...v3.1.0`](https://github.com/Zushah/Chalkboard/compare/v3.0.5...v3.1.0)

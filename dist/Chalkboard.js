@@ -1,6 +1,6 @@
 /*!
- * Chalkboard v3.1.0 Ricci
- * Released on Monday, November 2, 2026
+ * Chalkboard v3.2.0 Fourier
+ * Released on Monday, November 30, 2026
  * Hundreds of functions for the manifestation and manipulation of mathematical structures and systems
  * Copyright (c) Zushah and contributors
  * SPDX-License-Identifier: MPL-2.0
@@ -161,8 +161,8 @@ var Chalkboard;
         Chalkboard.REGISTRY[name] = func;
     };
     Chalkboard.REGISTRY = {};
-    Chalkboard.VERSION = "3.1.0";
-    Chalkboard.VERSIONALIAS = "Ricci";
+    Chalkboard.VERSION = "3.2.0";
+    Chalkboard.VERSIONALIAS = "Fourier";
 })(Chalkboard || (Chalkboard = {}));
 
 "use strict";
@@ -5032,7 +5032,7 @@ var Chalkboard;
                 throw new Error(`Chalkboard.comp.sqrt: Parameter "comp" must be of type ChalkboardComplex, number, or ChalkboardFunction.`);
             if (comp.hasOwnProperty("a") && comp.hasOwnProperty("b")) {
                 const z = comp;
-                return Chalkboard.comp.init(Chalkboard.real.sqrt((z.a + Chalkboard.real.sqrt(z.a * z.a + z.b * z.b)) / 2), Chalkboard.numb.sgn(z.b) * Chalkboard.real.sqrt((-z.a + Chalkboard.real.sqrt(z.a * z.a + z.b * z.b)) / 2));
+                return Chalkboard.comp.init(Chalkboard.real.sqrt((z.a + Chalkboard.real.sqrt(z.a * z.a + z.b * z.b)) / 2), (z.b < 0 ? -1 : 1) * Chalkboard.real.sqrt((-z.a + Chalkboard.real.sqrt(z.a * z.a + z.b * z.b)) / 2));
             }
             else if (comp.hasOwnProperty("rule")) {
                 if (comp.field !== "comp")
@@ -5047,7 +5047,7 @@ var Chalkboard;
                     (a, b) => {
                         const re = f[0](a, b);
                         const im = f[1](a, b);
-                        return Chalkboard.numb.sgn(im) * Chalkboard.real.sqrt((-re + Chalkboard.real.sqrt(re * re + im * im)) / 2);
+                        return (im < 0 ? -1 : 1) * Chalkboard.real.sqrt((-re + Chalkboard.real.sqrt(re * re + im * im)) / 2);
                     }
                 ];
                 return Chalkboard.comp.define(...g);
@@ -5155,36 +5155,680 @@ var Chalkboard;
 var Chalkboard;
 (function (Chalkboard) {
     let diff;
-    (function (diff) {
-        diff.at = (sol, time) => {
+    (function (diff_1) {
+        const $prepare = (diff, config, caller) => {
+            const t0 = config.t0 ?? 0;
+            if (diff.type === "pde") {
+                if (config.returnObject)
+                    throw new Error(`${caller}: Property "config.returnObject" is not supported for partial differential equations.`);
+                const m = diff.components, order = diff.order, dim = diff.dimension;
+                if (dim !== 1 && dim !== 2)
+                    throw new Error(`${caller}: Property "diff.dimension" must be 1 or 2.`);
+                if (order !== 0 && order !== 1 && order !== 2)
+                    throw new Error(`${caller}: Property "diff.order" must be 0, 1, or 2.`);
+                if (!Number.isInteger(m) || m < 1)
+                    throw new Error(`${caller}: Property "diff.components" must be a positive integer.`);
+                const mesh = config.grid;
+                if (mesh === null || typeof mesh !== "object" || Array.isArray(mesh))
+                    throw new Error(`${caller}: Property "config.grid" must be an object for partial differential equations.`);
+                const axis = (range, count, letter) => {
+                    if (!Array.isArray(range) || range.length !== 2 || !Number.isFinite(range[0]) || !Number.isFinite(range[1]) || range[1] <= range[0])
+                        throw new Error(`${caller}: Property "config.grid.${letter}" must be an array of two finite numbers in increasing order.`);
+                    if (!Number.isInteger(count) || count < 3)
+                        throw new Error(`${caller}: Property "config.grid.n${letter}" must be an integer greater than or equal to 3.`);
+                };
+                axis(mesh.x, mesh.nx, "x");
+                if (dim === 2)
+                    axis(mesh.y, mesh.ny, "y");
+                const names = dim === 1 ? ["left", "right"] : ["left", "right", "bottom", "top"];
+                const boundary = config.boundary;
+                if (boundary !== "periodic" && (boundary === null || typeof boundary !== "object" || Array.isArray(boundary) || names.some((name) => boundary[name] === undefined)))
+                    throw new Error(`${caller}: Property "config.boundary" must be "periodic" or an object with properties ${dim === 1 ? `"left" and "right"` : `"left", "right", "bottom", and "top"`}.`);
+                const side = (name) => {
+                    const spec = boundary === "periodic" ? "periodic" : boundary[name];
+                    if (spec === "periodic")
+                        return { type: "periodic", value: 0, name };
+                    if (typeof spec === "number" || Array.isArray(spec) || typeof spec === "function")
+                        return { type: "dirichlet", value: spec, name };
+                    if (spec !== null && typeof spec === "object" && (spec.type === "dirichlet" || spec.type === "neumann"))
+                        return { type: spec.type, value: spec.value ?? 0, name };
+                    throw new Error(`${caller}: Property "config.boundary.${name}" must be "periodic", a number, an array, a function, or an object with type "dirichlet" or "neumann".`);
+                };
+                const sides = names.map(side);
+                const left = sides[0], right = sides[1], bottom = sides[2], top = sides[3];
+                const periodicX = left.type === "periodic", periodicY = dim === 2 && bottom.type === "periodic";
+                if (periodicX !== (right.type === "periodic"))
+                    throw new Error(`${caller}: Properties "config.boundary.left" and "config.boundary.right" must both be periodic or both be non-periodic.`);
+                if (dim === 2 && periodicY !== (top.type === "periodic"))
+                    throw new Error(`${caller}: Properties "config.boundary.bottom" and "config.boundary.top" must both be periodic or both be non-periodic.`);
+                const fill = (s, t, coord, out, offset = 0) => {
+                    const v = typeof s.value === "function" ? (dim === 1 ? s.value(t) : s.value(t, coord)) : s.value;
+                    if (typeof v === "number" && Number.isFinite(v)) {
+                        for (let c = 0; c < m; c++)
+                            out[offset + c] = v;
+                        return;
+                    }
+                    if (Array.isArray(v) && v.length === m) {
+                        let ok = true;
+                        for (let c = 0; c < m; c++)
+                            ok = ok && Number.isFinite(v[c]);
+                        if (ok) {
+                            for (let c = 0; c < m; c++)
+                                out[offset + c] = v[c];
+                            return;
+                        }
+                    }
+                    throw new Error(`${caller}: Value of "config.boundary.${s.name}" must be a finite number, an array of ${m} finite numbers, or a function returning one of them.`);
+                };
+                const ahead = new Float64Array(m), behind = new Float64Array(m);
+                const rate = (s, t, coord, out) => {
+                    if (typeof s.value !== "function") {
+                        for (let c = 0; c < m; c++)
+                            out[c] = 0;
+                        return;
+                    }
+                    const eps = 1e-6 * Math.max(1, Math.abs(t));
+                    fill(s, t + eps, coord, ahead);
+                    fill(s, t - eps, coord, behind);
+                    for (let c = 0; c < m; c++)
+                        out[c] = (ahead[c] - behind[c]) / (2 * eps);
+                };
+                const coords = (lo, hi, n, periodic) => {
+                    const d = periodic ? (hi - lo) / n : (hi - lo) / (n - 1);
+                    const result = new Array(n);
+                    for (let i = 0; i < n; i++)
+                        result[i] = lo + i * d;
+                    if (!periodic)
+                        result[n - 1] = hi;
+                    return [result, d];
+                };
+                const nx = mesh.nx, ny = dim === 2 ? mesh.ny : 1, N = nx * ny;
+                const [x, dx] = coords(mesh.x[0], mesh.x[1], nx, periodicX);
+                const [yc, dy] = dim === 2 ? coords(mesh.y[0], mesh.y[1], ny, periodicY) : [[0], 1];
+                const fixed = new Uint8Array(N);
+                const fixedNodes = [];
+                const fixedSides = [];
+                for (let j = 0; j < ny; j++) {
+                    for (let i = 0; i < nx; i++) {
+                        const on = [];
+                        if (i === 0 && left.type === "dirichlet")
+                            on.push({ s: left, coord: yc[j] });
+                        if (i === nx - 1 && right.type === "dirichlet")
+                            on.push({ s: right, coord: yc[j] });
+                        if (dim === 2 && j === 0 && bottom.type === "dirichlet")
+                            on.push({ s: bottom, coord: x[i] });
+                        if (dim === 2 && j === ny - 1 && top.type === "dirichlet")
+                            on.push({ s: top, coord: x[i] });
+                        if (on.length === 0)
+                            continue;
+                        fixed[j * nx + i] = 1;
+                        fixedNodes.push(j * nx + i);
+                        fixedSides.push(on);
+                    }
+                }
+                const scratch = new Float64Array(m), sum = new Float64Array(m);
+                const average = (q, t, how) => {
+                    const on = fixedSides[q];
+                    for (let c = 0; c < m; c++)
+                        sum[c] = 0;
+                    for (let r = 0; r < on.length; r++) {
+                        how(on[r].s, t, on[r].coord, scratch);
+                        for (let c = 0; c < m; c++)
+                            sum[c] += scratch[c];
+                    }
+                    for (let c = 0; c < m; c++)
+                        sum[c] /= on.length;
+                };
+                for (let r = 0; r < sides.length; r++) {
+                    if (sides[r].type !== "periodic" && typeof sides[r].value !== "function")
+                        fill(sides[r], 0, 0, scratch);
+                }
+                const length = (order === 0 ? 1 : order) * m * N;
+                const state = new Array(length).fill(0);
+                const sampled = (f, name, offset) => {
+                    for (let j = 0; j < ny; j++) {
+                        for (let i = 0; i < nx; i++) {
+                            const p = j * nx + i;
+                            const v = dim === 1 ? f(x[i]) : f(x[i], yc[j]);
+                            if (m === 1 && typeof v === "number" && Number.isFinite(v)) {
+                                state[offset + p] = v;
+                                continue;
+                            }
+                            if (!Array.isArray(v) || v.length !== m)
+                                throw new Error(`${caller}: Property "${name}" must return ${m === 1 ? "a finite number" : `an array of ${m} finite numbers`} at every grid node.`);
+                            for (let c = 0; c < m; c++) {
+                                if (!Number.isFinite(v[c]))
+                                    throw new Error(`${caller}: Property "${name}" must return ${m === 1 ? "a finite number" : `an array of ${m} finite numbers`} at every grid node.`);
+                                state[offset + c * N + p] = v[c];
+                            }
+                        }
+                    }
+                };
+                const copied = (arr, name, offset, size) => {
+                    if (arr.length !== size)
+                        throw new Error(`${caller}: Property "${name}" must have length ${size}.`);
+                    for (let i = 0; i < size; i++) {
+                        if (!Number.isFinite(arr[i]))
+                            throw new Error(`${caller}: Property "${name}" must contain only finite numbers.`);
+                        state[offset + i] = arr[i];
+                    }
+                };
+                const initial = config.y0;
+                if (typeof initial === "function" && order !== 2) {
+                    sampled(initial, "config.y0", 0);
+                }
+                else if (Array.isArray(initial)) {
+                    copied(initial, "config.y0", 0, length);
+                }
+                else if (order === 2 && initial !== null && typeof initial === "object" && ("u" in initial) && ("ut" in initial)) {
+                    const parts = [["u", 0], ["ut", m * N]];
+                    for (let i = 0; i < parts.length; i++) {
+                        const part = initial[parts[i][0]], name = `config.y0.${parts[i][0]}`;
+                        if (typeof part === "function")
+                            sampled(part, name, parts[i][1]);
+                        else if (Array.isArray(part))
+                            copied(part, name, parts[i][1], m * N);
+                        else
+                            throw new Error(`${caller}: Property "${name}" must be a function or an array of length ${m * N}.`);
+                    }
+                }
+                else if (order !== 0 || initial !== undefined) {
+                    throw new Error(`${caller}: Property "config.y0" must be ${order !== 2 ? `a function or an array of length ${length}` : `an object { u, ut } or an array of length ${length}`} for partial differential equations.`);
+                }
+                for (let q = 0; q < fixedNodes.length; q++) {
+                    const p = fixedNodes[q];
+                    average(q, t0, fill);
+                    for (let c = 0; c < m; c++)
+                        state[c * N + p] = sum[c];
+                    if (order === 2) {
+                        average(q, t0, rate);
+                        for (let c = 0; c < m; c++)
+                            state[m * N + c * N + p] = sum[c];
+                    }
+                }
+                const W = nx + 2, pad = dim === 2 ? 1 : 0;
+                const bufs = [];
+                for (let c = 0; c < m; c++)
+                    bufs.push(new Float64Array(W * (ny + 2 * pad)));
+                const xt = new Array(W);
+                for (let i = 0; i < W; i++)
+                    xt[i] = i === 0 ? (periodicX ? x[nx - 1] : x[0] - dx) : i === W - 1 ? (periodicX ? x[0] : x[nx - 1] + dx) : x[i - 1];
+                const ghostL = new Float64Array(ny * m), ghostR = new Float64Array(ny * m), ghostB = new Float64Array(W * m), ghostT = new Float64Array(W * m);
+                const reflect = (t, constants) => {
+                    if (left.type === "neumann" && (constants === (typeof left.value !== "function")))
+                        for (let j = 0; j < ny; j++)
+                            fill(left, t, yc[j], ghostL, j * m);
+                    if (right.type === "neumann" && (constants === (typeof right.value !== "function")))
+                        for (let j = 0; j < ny; j++)
+                            fill(right, t, yc[j], ghostR, j * m);
+                    if (dim === 1)
+                        return;
+                    if (bottom.type === "neumann" && (constants === (typeof bottom.value !== "function")))
+                        for (let i = 0; i < W; i++)
+                            fill(bottom, t, xt[i], ghostB, i * m);
+                    if (top.type === "neumann" && (constants === (typeof top.value !== "function")))
+                        for (let i = 0; i < W; i++)
+                            fill(top, t, xt[i], ghostT, i * m);
+                };
+                reflect(t0, true);
+                const U = new Array(m).fill(0), UX = new Array(m).fill(0), UY = new Array(m).fill(0), UXX = new Array(m).fill(0), UYY = new Array(m).fill(0), UXY = new Array(m).fill(0), UT = new Array(m).fill(0);
+                const single = diff.rule;
+                const system = diff.rule;
+                const planar = diff.rule;
+                const planarSystem = diff.rule;
+                const unstable = `${caller}: Rule of a partial differential equation must return finite numbers; a smaller step size may be needed for stability.`;
+                const rule = (t, y) => {
+                    const out = new Array(length);
+                    reflect(t, false);
+                    for (let c = 0; c < m; c++) {
+                        const g = bufs[c], base = c * N;
+                        for (let j = 0; j < ny; j++) {
+                            const row = (j + pad) * W, src = base + j * nx;
+                            for (let i = 0; i < nx; i++)
+                                g[row + i + 1] = y[src + i];
+                            if (periodicX) {
+                                g[row] = g[row + nx];
+                                g[row + nx + 1] = g[row + 1];
+                            }
+                            else {
+                                if (left.type === "neumann")
+                                    g[row] = g[row + 2] + 2 * dx * ghostL[j * m + c];
+                                if (right.type === "neumann")
+                                    g[row + nx + 1] = g[row + nx - 1] + 2 * dx * ghostR[j * m + c];
+                            }
+                        }
+                        if (dim === 2) {
+                            const last = ny * W, beyond = (ny + 1) * W;
+                            if (periodicY) {
+                                for (let i = 0; i < W; i++) {
+                                    g[i] = g[last + i];
+                                    g[beyond + i] = g[W + i];
+                                }
+                            }
+                            else {
+                                if (bottom.type === "neumann")
+                                    for (let i = 0; i < W; i++)
+                                        g[i] = g[2 * W + i] + 2 * dy * ghostB[i * m + c];
+                                if (top.type === "neumann")
+                                    for (let i = 0; i < W; i++)
+                                        g[beyond + i] = g[(ny - 1) * W + i] + 2 * dy * ghostT[i * m + c];
+                            }
+                        }
+                    }
+                    for (let q = 0; q < fixedNodes.length; q++) {
+                        const p = fixedNodes[q];
+                        average(q, t, order === 0 ? fill : rate);
+                        for (let c = 0; c < m; c++) {
+                            out[c * N + p] = order === 0 ? y[c * N + p] - sum[c] : sum[c];
+                            if (order === 2)
+                                out[m * N + c * N + p] = 0;
+                        }
+                    }
+                    for (let j = 0; j < ny; j++) {
+                        for (let i = 0; i < nx; i++) {
+                            const p = j * nx + i;
+                            if (fixed[p])
+                                continue;
+                            const k = (j + pad) * W + i + 1;
+                            if (m === 1) {
+                                const g = bufs[0];
+                                const u = g[k], ux = (g[k + 1] - g[k - 1]) / (2 * dx), uxx = (g[k + 1] - 2 * g[k] + g[k - 1]) / (dx * dx);
+                                let r;
+                                if (dim === 1) {
+                                    r = order !== 2 ? single(t, x[i], u, ux, uxx) : single(t, x[i], u, ux, uxx, y[N + p]);
+                                }
+                                else {
+                                    const uy = (g[k + W] - g[k - W]) / (2 * dy), uyy = (g[k + W] - 2 * g[k] + g[k - W]) / (dy * dy), uxy = (g[k + W + 1] - g[k + W - 1] - g[k - W + 1] + g[k - W - 1]) / (4 * dx * dy);
+                                    r = order !== 2 ? planar(t, x[i], yc[j], u, ux, uy, uxx, uyy, uxy) : planar(t, x[i], yc[j], u, ux, uy, uxx, uyy, uxy, y[N + p]);
+                                }
+                                if (!Number.isFinite(r))
+                                    throw new Error(typeof r === "number" ? unstable : `${caller}: Rule of a partial differential equation with one component must return a number.`);
+                                if (order !== 2) {
+                                    out[p] = r;
+                                }
+                                else {
+                                    out[p] = y[N + p];
+                                    out[N + p] = r;
+                                }
+                            }
+                            else {
+                                for (let c = 0; c < m; c++) {
+                                    const g = bufs[c];
+                                    U[c] = g[k];
+                                    UX[c] = (g[k + 1] - g[k - 1]) / (2 * dx);
+                                    UXX[c] = (g[k + 1] - 2 * g[k] + g[k - 1]) / (dx * dx);
+                                    if (dim === 2) {
+                                        UY[c] = (g[k + W] - g[k - W]) / (2 * dy);
+                                        UYY[c] = (g[k + W] - 2 * g[k] + g[k - W]) / (dy * dy);
+                                        UXY[c] = (g[k + W + 1] - g[k + W - 1] - g[k - W + 1] + g[k - W - 1]) / (4 * dx * dy);
+                                    }
+                                    if (order === 2)
+                                        UT[c] = y[m * N + c * N + p];
+                                }
+                                let r;
+                                if (dim === 1)
+                                    r = order !== 2 ? system(t, x[i], U, UX, UXX) : system(t, x[i], U, UX, UXX, UT);
+                                else
+                                    r = order !== 2 ? planarSystem(t, x[i], yc[j], U, UX, UY, UXX, UYY, UXY) : planarSystem(t, x[i], yc[j], U, UX, UY, UXX, UYY, UXY, UT);
+                                if (!Array.isArray(r) || r.length !== m)
+                                    throw new Error(`${caller}: Rule of a partial differential equation with ${m} components must return an array of length ${m}.`);
+                                for (let c = 0; c < m; c++) {
+                                    if (!Number.isFinite(r[c]))
+                                        throw new Error(unstable);
+                                    if (order !== 2) {
+                                        out[c * N + p] = r[c];
+                                    }
+                                    else {
+                                        out[c * N + p] = UT[c];
+                                        out[m * N + c * N + p] = r[c];
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return out;
+                };
+                return { rule, y0: state, grid: dim === 2 ? { x, y: yc } : { x }, mesh: { nx, ny, fields: length / N, periodicX, periodicY } };
+            }
+            else {
+                let y0;
+                let keys;
+                if (typeof config.y0 === "number" && Number.isFinite(config.y0)) {
+                    if (diff.dimension !== 1)
+                        throw new Error(`${caller}: Property "config.y0" can be a scalar only when property "diff.dimension" is equal to 1.`);
+                    y0 = [config.y0];
+                }
+                else if (Array.isArray(config.y0)) {
+                    if (config.y0.length !== diff.dimension)
+                        throw new Error(`${caller}: Property "config.y0" must have length ${diff.dimension}.`);
+                    if (config.y0.length > 0 && !Number.isFinite(config.y0[0]) || config.y0.length > 1 && !Number.isFinite(config.y0[config.y0.length - 1]))
+                        throw new Error(`${caller}: Parameter "config.y0" must begin and end with finite numbers.`);
+                    y0 = config.y0.slice();
+                }
+                else {
+                    if (typeof config.y0 !== "object" || config.y0 === null)
+                        throw new Error(`${caller}: Property "config.y0" must be a number, number array, or object.`);
+                    const y0obj = config.y0;
+                    if (diff.type === "single" && diff.order === 2) {
+                        if (("y0" in y0obj) && ("dy0" in y0obj)) {
+                            const a = y0obj.y0;
+                            const b = y0obj.dy0;
+                            if (!Number.isFinite(a) || !Number.isFinite(b))
+                                throw new Error(`${caller}: Properties "config.y0.y0" and "config.y0.dy0" must be finite numbers.`);
+                            y0 = [a, b];
+                            if (config.returnObject)
+                                keys = ["y", "dy"];
+                        }
+                        else if (("y" in y0obj) && ("dy" in y0obj)) {
+                            const a = y0obj.y;
+                            const b = y0obj.dy;
+                            if (!Number.isFinite(a) || !Number.isFinite(b))
+                                throw new Error(`${caller}: Properties "config.y0.y" and "config.y0.dy" must be finite numbers.`);
+                            y0 = [a, b];
+                            if (config.returnObject)
+                                keys = ["y", "dy"];
+                        }
+                        else {
+                            throw new Error(`${caller}: For second-order scalar, provide initial conditions as { y0, dy0 } or { y, dy }.`);
+                        }
+                    }
+                    else if (diff.dimension === 1 && ("y0" in y0obj) && typeof y0obj.y0 === "number" && Number.isFinite(y0obj.y0)) {
+                        y0 = [y0obj.y0];
+                        if (config.returnObject)
+                            keys = ["y"];
+                    }
+                    else if (diff.dimension === 1 && ("y" in y0obj) && typeof y0obj.y === "number" && Number.isFinite(y0obj.y)) {
+                        y0 = [y0obj.y];
+                        if (config.returnObject)
+                            keys = ["y"];
+                    }
+                    else if ("y0" in y0obj && Array.isArray(y0obj.y0)) {
+                        const arr = y0obj.y0;
+                        if (arr.length !== diff.dimension)
+                            throw new Error(`${caller}: Property "config.y0.y0" must have length ${diff.dimension}.`);
+                        if (arr.length > 0 && !Number.isFinite(arr[0]) || arr.length > 1 && !Number.isFinite(arr[arr.length - 1]))
+                            throw new Error(`${caller}: Property "config.y0.y0" must begin and end with finite numbers.`);
+                        y0 = arr.slice();
+                    }
+                    else {
+                        keys = Object.keys(config.y0).sort();
+                        if (keys.length !== diff.dimension)
+                            throw new Error(`${caller}: Property "config.y0" must have exactly ${diff.dimension} numeric properties, but it has ${keys.length}.`);
+                        if (keys.length > 0 && !Number.isFinite(config.y0[keys[0]]) || keys.length > 1 && !Number.isFinite(config.y0[keys[keys.length - 1]]))
+                            throw new Error(`${caller}: Parameter "config.y0" must begin and end with finite numeric properties.`);
+                        const arr = [];
+                        for (let i = 0; i < keys.length; i++) {
+                            const v = config.y0[keys[i]];
+                            arr.push(v);
+                        }
+                        y0 = arr;
+                    }
+                }
+                if (config.returnObject && !keys) {
+                    if (diff.type === "single" && diff.order === 2 && diff.dimension === 2) {
+                        keys = ["y", "dy"];
+                    }
+                    else if (diff.dimension === 1) {
+                        keys = ["y"];
+                    }
+                    else {
+                        keys = Array.from({ length: diff.dimension }, (_, i) => `y${i + 1}`);
+                    }
+                }
+                return { rule: diff.rule, y0, keys };
+            }
+        };
+        const $layout = (size, mesh) => {
+            const perm = new Int32Array(size);
+            if (!mesh) {
+                const groups = [];
+                for (let s = 0; s < size; s++) {
+                    perm[s] = s;
+                    groups.push([s]);
+                }
+                return { perm, kl: size - 1, ku: size - 1, groups, neighbors: null };
+            }
+            const nx = mesh.nx, ny = mesh.ny, F = mesh.fields, N = nx * ny;
+            const fold = (i, n, periodic) => periodic ? (i < Math.ceil(n / 2) ? 2 * i : 2 * (n - 1 - i) + 1) : i;
+            const rank = new Int32Array(N);
+            for (let j = 0; j < ny; j++) {
+                for (let i = 0; i < nx; i++) {
+                    const fi = fold(i, nx, mesh.periodicX), fj = fold(j, ny, mesh.periodicY);
+                    rank[j * nx + i] = ny === 1 || nx <= ny ? fj * nx + fi : fi * ny + fj;
+                }
+            }
+            for (let phi = 0; phi < F; phi++) {
+                for (let p = 0; p < N; p++)
+                    perm[phi * N + p] = rank[p] * F + phi;
+            }
+            const neighbors = [];
+            const span = ny === 1 ? 0 : 1;
+            let reach = 0;
+            for (let j = 0; j < ny; j++) {
+                for (let i = 0; i < nx; i++) {
+                    const p = j * nx + i;
+                    const near = [];
+                    for (let dj = -span; dj <= span; dj++) {
+                        let jj = j + dj;
+                        if (jj < 0 || jj >= ny) {
+                            if (!mesh.periodicY)
+                                continue;
+                            jj = (jj + ny) % ny;
+                        }
+                        for (let di = -1; di <= 1; di++) {
+                            let ii = i + di;
+                            if (ii < 0 || ii >= nx) {
+                                if (!mesh.periodicX)
+                                    continue;
+                                ii = (ii + nx) % nx;
+                            }
+                            const q = jj * nx + ii;
+                            if (near.indexOf(q) !== -1)
+                                continue;
+                            near.push(q);
+                            reach = Math.max(reach, Math.abs(rank[p] - rank[q]));
+                        }
+                    }
+                    neighbors.push(near);
+                }
+            }
+            const color = new Int32Array(N).fill(-1);
+            const used = [];
+            const members = [];
+            for (let p = 0; p < N; p++) {
+                const near = neighbors[p];
+                for (let k = 0; k < near.length; k++) {
+                    const around = neighbors[near[k]];
+                    for (let r = 0; r < around.length; r++) {
+                        if (color[around[r]] >= 0)
+                            used[color[around[r]]] = p;
+                    }
+                }
+                let c = 0;
+                while (used[c] === p)
+                    c++;
+                color[p] = c;
+                if (c === members.length)
+                    members.push([]);
+                members[c].push(p);
+            }
+            const groups = [];
+            for (let c = 0; c < members.length; c++) {
+                for (let phi = 0; phi < F; phi++)
+                    groups.push(members[c].map((p) => phi * N + p));
+            }
+            return { perm, kl: reach * F + F - 1, ku: reach * F + F - 1, groups, neighbors };
+        };
+        const $jacobian = (rule, t, y, fy, layout, alpha, beta) => {
+            const M = y.length, kl = layout.kl, ku = layout.ku, w = 2 * kl + ku + 1;
+            const perm = layout.perm, neighbors = layout.neighbors;
+            const N = neighbors ? neighbors.length : M, F = M / N;
+            const a = new Float64Array(M * w), piv = new Int32Array(M);
+            for (let s = 0; s < M; s++)
+                a[perm[s] * w + kl] = alpha;
+            const yp = y.slice();
+            const perturbation = Math.sqrt(Number.EPSILON);
+            for (let g = 0; g < layout.groups.length; g++) {
+                const group = layout.groups[g];
+                for (let k = 0; k < group.length; k++)
+                    yp[group[k]] = y[group[k]] + perturbation * Math.max(1, Math.abs(y[group[k]]));
+                const f1 = rule(t, yp);
+                for (let k = 0; k < group.length; k++) {
+                    const s = group[k], eps = perturbation * Math.max(1, Math.abs(y[s])), col = perm[s];
+                    yp[s] = y[s];
+                    if (!neighbors) {
+                        for (let r = 0; r < M; r++) {
+                            const v = (f1[r] - fy[r]) / eps;
+                            if (v !== 0)
+                                a[perm[r] * w + col - perm[r] + kl] -= beta * v;
+                        }
+                        continue;
+                    }
+                    const near = neighbors[s % N];
+                    for (let psi = 0; psi < F; psi++) {
+                        for (let q = 0; q < near.length; q++) {
+                            const r = psi * N + near[q], row = perm[r];
+                            const v = (f1[r] - fy[r]) / eps;
+                            if (v !== 0)
+                                a[row * w + col - row + kl] -= beta * v;
+                        }
+                    }
+                }
+            }
+            for (let k = 0; k < M; k++) {
+                const lim = Math.min(M - 1, k + kl), last = Math.min(M - 1, k + kl + ku);
+                let p = k, big = Math.abs(a[k * w + kl]);
+                for (let i = k + 1; i <= lim; i++) {
+                    const v = Math.abs(a[i * w + k - i + kl]);
+                    if (v > big) {
+                        big = v;
+                        p = i;
+                    }
+                }
+                if (a[p * w + k - p + kl] === 0)
+                    return null;
+                piv[k] = p;
+                const rk = k * w - k + kl;
+                if (p !== k) {
+                    const rp = p * w - p + kl;
+                    for (let j = k; j <= last; j++) {
+                        const swap = a[rk + j];
+                        a[rk + j] = a[rp + j];
+                        a[rp + j] = swap;
+                    }
+                }
+                const pivot = a[rk + k];
+                for (let i = k + 1; i <= lim; i++) {
+                    const ri = i * w - i + kl;
+                    const l = a[ri + k] / pivot;
+                    a[ri + k] = l;
+                    if (l !== 0)
+                        for (let j = k + 1; j <= last; j++)
+                            a[ri + j] -= l * a[rk + j];
+                }
+            }
+            return { a, piv, size: M, kl, ku, width: w };
+        };
+        const $backsolve = (band, b) => {
+            const a = band.a, piv = band.piv, M = band.size, kl = band.kl, ku = band.ku, w = band.width;
+            for (let k = 0; k < M; k++) {
+                const p = piv[k];
+                if (p !== k) {
+                    const swap = b[k];
+                    b[k] = b[p];
+                    b[p] = swap;
+                }
+                const lim = Math.min(M - 1, k + kl);
+                for (let i = k + 1; i <= lim; i++)
+                    b[i] -= a[i * w - i + kl + k] * b[k];
+            }
+            for (let k = M - 1; k >= 0; k--) {
+                const rk = k * w - k + kl, last = Math.min(M - 1, k + kl + ku);
+                let sum = b[k];
+                for (let j = k + 1; j <= last; j++)
+                    sum -= a[rk + j] * b[j];
+                b[k] = sum / a[rk + k];
+            }
+            return b;
+        };
+        diff_1.advection = (velocity = 1, dimension = 1) => {
+            if (dimension !== 1 && dimension !== 2)
+                throw new Error(`Chalkboard.diff.advection: Parameter "dimension" must be 1 or 2.`);
+            if (dimension === 1 && !Number.isFinite(velocity))
+                throw new Error(`Chalkboard.diff.advection: Parameter "velocity" must be a finite number.`);
+            if (dimension === 2 && !Number.isFinite(velocity) && !(Array.isArray(velocity) && velocity.length === 2 && Number.isFinite(velocity[0]) && Number.isFinite(velocity[1])))
+                throw new Error(`Chalkboard.diff.advection: Parameter "velocity" must be a finite number or an array of two finite numbers.`);
+            const vx = typeof velocity === "number" ? velocity : velocity[0], vy = typeof velocity === "number" ? velocity : velocity[1];
+            if (dimension === 1)
+                return Chalkboard.diff.init((t, x, u, ux, uxx) => -vx * ux, { dimension: 1 });
+            return Chalkboard.diff.init((t, x, y, u, ux, uy, uxx, uyy) => -vx * ux - vy * uy, { dimension: 2 });
+        };
+        diff_1.advectionDiffusion = (velocity = 1, diffusivity = 1, dimension = 1) => {
+            if (dimension !== 1 && dimension !== 2)
+                throw new Error(`Chalkboard.diff.advectionDiffusion: Parameter "dimension" must be 1 or 2.`);
+            if (dimension === 1 && !Number.isFinite(velocity))
+                throw new Error(`Chalkboard.diff.advectionDiffusion: Parameter "velocity" must be a finite number.`);
+            if (dimension === 2 && !Number.isFinite(velocity) && !(Array.isArray(velocity) && velocity.length === 2 && Number.isFinite(velocity[0]) && Number.isFinite(velocity[1])))
+                throw new Error(`Chalkboard.diff.advectionDiffusion: Parameter "velocity" must be a finite number or an array of two finite numbers.`);
+            if (!Number.isFinite(diffusivity) || diffusivity < 0)
+                throw new Error(`Chalkboard.diff.advectionDiffusion: Parameter "diffusivity" must be a finite number greater than or equal to 0.`);
+            const vx = typeof velocity === "number" ? velocity : velocity[0], vy = typeof velocity === "number" ? velocity : velocity[1];
+            if (dimension === 1)
+                return Chalkboard.diff.init((t, x, u, ux, uxx) => -vx * ux + diffusivity * uxx, { dimension: 1 });
+            return Chalkboard.diff.init((t, x, y, u, ux, uy, uxx, uyy) => -vx * ux - vy * uy + diffusivity * (uxx + uyy), { dimension: 2 });
+        };
+        diff_1.AllenCahn = (epsilon = 0.05, dimension = 1) => {
+            if (dimension !== 1 && dimension !== 2)
+                throw new Error(`Chalkboard.diff.AllenCahn: Parameter "dimension" must be 1 or 2.`);
+            if (!Number.isFinite(epsilon) || epsilon < 0)
+                throw new Error(`Chalkboard.diff.AllenCahn: Parameter "epsilon" must be a finite number greater than or equal to 0.`);
+            const e2 = epsilon * epsilon;
+            if (dimension === 1)
+                return Chalkboard.diff.init((t, x, u, ux, uxx) => e2 * uxx + u - u * u * u, { dimension: 1 });
+            return Chalkboard.diff.init((t, x, y, u, ux, uy, uxx, uyy) => e2 * (uxx + uyy) + u - u * u * u, { dimension: 2 });
+        };
+        diff_1.at = (sol, time) => {
             if (!Number.isFinite(time))
                 throw new Error(`Chalkboard.diff.at: Parameter "time" must be a finite number.`);
             const t = sol.t;
             const y = sol.y;
             if (t.length !== y.length || t.length === 0)
                 throw new Error(`Chalkboard.diff.at: Invalid solution object.`);
-            if (time <= t[0])
+            if (t.length > 1) {
+                const s = Math.sign(t[1] - t[0]);
+                for (let i = 1; i < t.length; i++) {
+                    if (s === 0 || Math.sign(t[i] - t[i - 1]) !== s)
+                        throw new Error(`Chalkboard.diff.at: Property "sol.t" must be strictly increasing or strictly decreasing.`);
+                }
+            }
+            const last = t.length - 1;
+            const descending = t[last] < t[0];
+            if (descending ? time >= t[0] : time <= t[0])
                 return y[0].slice();
-            if (time >= t[t.length - 1])
-                return y[y.length - 1].slice();
-            let i = 0;
-            while (i < t.length - 1 && !(t[i] <= time && time <= t[i + 1]))
-                i++;
-            const t0 = t[i], t1 = t[i + 1];
-            const a = (time - t0) / (t1 - t0);
+            if (descending ? time <= t[last] : time >= t[last])
+                return y[last].slice();
+            let lo = 0, hi = last;
+            while (hi - lo > 1) {
+                const mid = Math.floor((lo + hi) / 2);
+                if (descending ? t[mid] >= time : t[mid] <= time)
+                    lo = mid;
+                else
+                    hi = mid;
+            }
+            const a = (time - t[lo]) / (t[hi] - t[lo]);
             const result = [];
-            for (let k = 0; k < y[i].length; k++)
-                result.push((1 - a) * y[i][k] + a * y[i + 1][k]);
+            for (let k = 0; k < y[lo].length; k++)
+                result.push((1 - a) * y[lo][k] + a * y[hi][k]);
             return result;
         };
-        diff.Bernoulli = (p, q, n) => {
+        diff_1.Bernoulli = (p, q, n) => {
             if (!Number.isFinite(n))
                 throw new Error(`Chalkboard.diff.Bernoulli: Parameter "n" must be a finite number.`);
             const P = (typeof p === "number") ? ((t) => p) : p;
             const Q = (typeof q === "number") ? ((t) => q) : q;
             return Chalkboard.diff.init((t, y) => -P(t) * y + Q(t) * Math.pow(y, n));
         };
-        diff.BesselI = (nu = 0) => {
+        diff_1.BesselI = (nu = 0) => {
             if (!Number.isFinite(nu))
                 throw new Error(`Chalkboard.diff.BesselI: Parameter "nu" must be a finite number.`);
             return Chalkboard.diff.init((t, y, dy) => {
@@ -5194,7 +5838,7 @@ var Chalkboard;
                 return -(1 / x) * dy + (1 + (nu * nu) / (x * x)) * y;
             });
         };
-        diff.BesselJ = (nu = 0) => {
+        diff_1.BesselJ = (nu = 0) => {
             if (!Number.isFinite(nu))
                 throw new Error(`Chalkboard.diff.BesselJ: Parameter "nu" must be a finite number.`);
             return Chalkboard.diff.init((t, y, dy) => {
@@ -5205,7 +5849,19 @@ var Chalkboard;
                 return -(1 / x) * dy - term * y;
             });
         };
-        diff.closestIndex = (t, target) => {
+        diff_1.Burgers = (viscosity = 0.01, dimension = 1) => {
+            if (dimension !== 1 && dimension !== 2)
+                throw new Error(`Chalkboard.diff.Burgers: Parameter "dimension" must be 1 or 2.`);
+            if (!Number.isFinite(viscosity) || viscosity < 0)
+                throw new Error(`Chalkboard.diff.Burgers: Parameter "viscosity" must be a finite number greater than or equal to 0.`);
+            if (dimension === 1)
+                return Chalkboard.diff.init((t, x, u, ux, uxx) => -u * ux + viscosity * uxx, { dimension: 1 });
+            return Chalkboard.diff.init((t, x, y, u, ux, uy, uxx, uyy) => [
+                -u[0] * ux[0] - u[1] * uy[0] + viscosity * (uxx[0] + uyy[0]),
+                -u[0] * ux[1] - u[1] * uy[1] + viscosity * (uxx[1] + uyy[1])
+            ], { dimension: 2, components: 2 });
+        };
+        diff_1.closestIndex = (t, target) => {
             if (!Array.isArray(t) || t.length === 0)
                 throw new Error(`Chalkboard.diff.closestIndex: Parameter "t" must be a non-empty array.`);
             if (!Number.isFinite(target))
@@ -5221,7 +5877,7 @@ var Chalkboard;
             }
             return result;
         };
-        diff.component = (sol, index) => {
+        diff_1.component = (sol, index) => {
             if (!Number.isInteger(index) || index < 0)
                 throw new Error(`Chalkboard.diff.component: Parameter "index" must be a non-negative integer.`);
             if (sol.y.length > 0 && index >= sol.y[0].length || sol.y.length > 1 && index >= sol.y[sol.y.length - 1].length)
@@ -5232,7 +5888,7 @@ var Chalkboard;
             }
             return result;
         };
-        diff.derivative = (sol) => {
+        diff_1.derivative = (sol) => {
             if (!sol || !Array.isArray(sol.t) || !Array.isArray(sol.y))
                 throw new Error(`Chalkboard.diff.derivative: Invalid solution object.`);
             const t = sol.t;
@@ -5262,12 +5918,12 @@ var Chalkboard;
             }
             return dy;
         };
-        diff.Duffing = (delta, alpha, beta, gamma, omega) => {
+        diff_1.Duffing = (delta, alpha, beta, gamma, omega) => {
             if (!Number.isFinite(delta) || !Number.isFinite(alpha) || !Number.isFinite(beta) || !Number.isFinite(gamma) || !Number.isFinite(omega))
                 throw new Error(`Chalkboard.diff.Duffing: Parameters "delta", "alpha", "beta", "gamma", and "omega" must be finite numbers.`);
             return Chalkboard.diff.init((t, x, v) => -delta * v - alpha * x - beta * x * x * x + gamma * Math.cos(omega * t));
         };
-        diff.error = (sol, ode, norm = "L2") => {
+        diff_1.error = (sol, ode, norm = "L2") => {
             if (!sol || !Array.isArray(sol.t) || !Array.isArray(sol.y))
                 throw new Error(`Chalkboard.diff.error: Invalid solution object.`);
             if (sol.t.length !== sol.y.length)
@@ -5276,6 +5932,8 @@ var Chalkboard;
                 throw new Error(`Chalkboard.diff.error: Need at least 2 samples to estimate derivative.`);
             if (!ode || typeof ode !== "object" || typeof ode.rule !== "function")
                 throw new Error(`Chalkboard.diff.error: Parameter "ode" must be a ChalkboardODE.`);
+            if (ode.type === "pde")
+                throw new Error(`Chalkboard.diff.error: Parameter "ode" must be an ordinary differential equation.`);
             if (["L1", "L2", "LInfinity"].indexOf(norm) === -1)
                 throw new Error(`Chalkboard.diff.error: Unknown norm type.`);
             const t = sol.t;
@@ -5326,31 +5984,85 @@ var Chalkboard;
             const rmse = Math.sqrt(sumSq / e.length);
             return { t: t.slice(), e, max: maxErr, mean, rmse };
         };
-        diff.exponential = (k = 1) => {
+        diff_1.exponential = (k = 1) => {
             if (!Number.isFinite(k))
                 throw new Error(`Chalkboard.diff.exponential: Parameter "k" must be a finite number.`);
             return Chalkboard.diff.init((t, y) => k * y);
         };
-        diff.Gompertz = (a = 1, K = 1) => {
+        diff_1.FisherKPP = (diffusivity = 1, rate = 1, dimension = 1) => {
+            if (dimension !== 1 && dimension !== 2)
+                throw new Error(`Chalkboard.diff.FisherKPP: Parameter "dimension" must be 1 or 2.`);
+            if (!Number.isFinite(diffusivity) || diffusivity < 0)
+                throw new Error(`Chalkboard.diff.FisherKPP: Parameter "diffusivity" must be a finite number greater than or equal to 0.`);
+            if (!Number.isFinite(rate))
+                throw new Error(`Chalkboard.diff.FisherKPP: Parameter "rate" must be a finite number.`);
+            if (dimension === 1)
+                return Chalkboard.diff.init((t, x, u, ux, uxx) => diffusivity * uxx + rate * u * (1 - u), { dimension: 1 });
+            return Chalkboard.diff.init((t, x, y, u, ux, uy, uxx, uyy) => diffusivity * (uxx + uyy) + rate * u * (1 - u), { dimension: 2 });
+        };
+        diff_1.FitzHughNagumo = (diffusivity = 1, a = 0.7, b = 0.8, epsilon = 0.08, dimension = 1) => {
+            if (dimension !== 1 && dimension !== 2)
+                throw new Error(`Chalkboard.diff.FitzHughNagumo: Parameter "dimension" must be 1 or 2.`);
+            if (!Number.isFinite(diffusivity) || diffusivity < 0)
+                throw new Error(`Chalkboard.diff.FitzHughNagumo: Parameter "diffusivity" must be a finite number greater than or equal to 0.`);
+            if (!Number.isFinite(a))
+                throw new Error(`Chalkboard.diff.FitzHughNagumo: Parameter "a" must be a finite number.`);
+            if (!Number.isFinite(b))
+                throw new Error(`Chalkboard.diff.FitzHughNagumo: Parameter "b" must be a finite number.`);
+            if (!Number.isFinite(epsilon) || epsilon < 0)
+                throw new Error(`Chalkboard.diff.FitzHughNagumo: Parameter "epsilon" must be a finite number greater than or equal to 0.`);
+            if (dimension === 1)
+                return Chalkboard.diff.init((t, x, u, ux, uxx) => [
+                    diffusivity * uxx[0] + u[0] - u[0] * u[0] * u[0] / 3 - u[1],
+                    epsilon * (u[0] + a - b * u[1])
+                ], { dimension: 1, components: 2 });
+            return Chalkboard.diff.init((t, x, y, u, ux, uy, uxx, uyy) => [
+                diffusivity * (uxx[0] + uyy[0]) + u[0] - u[0] * u[0] * u[0] / 3 - u[1],
+                epsilon * (u[0] + a - b * u[1])
+            ], { dimension: 2, components: 2 });
+        };
+        diff_1.Gompertz = (a = 1, K = 1) => {
             if (!Number.isFinite(a))
                 throw new Error(`Chalkboard.diff.Gompertz: Parameter "a" must be a finite number.`);
             if (!Number.isFinite(K) || K <= 0)
                 throw new Error(`Chalkboard.diff.Gompertz: Parameter "K" must be greater than 0.`);
             return Chalkboard.diff.init((t, y) => a * y * Math.log(K / y));
         };
-        diff.harmonic = (w = 1) => {
+        diff_1.GrayScott = (feed = 0.04, kill = 0.06, diffusivityU = 2e-5, diffusivityV = 1e-5, dimension = 1) => {
+            if (dimension !== 1 && dimension !== 2)
+                throw new Error(`Chalkboard.diff.GrayScott: Parameter "dimension" must be 1 or 2.`);
+            if (!Number.isFinite(feed))
+                throw new Error(`Chalkboard.diff.GrayScott: Parameter "feed" must be a finite number.`);
+            if (!Number.isFinite(kill))
+                throw new Error(`Chalkboard.diff.GrayScott: Parameter "kill" must be a finite number.`);
+            if (!Number.isFinite(diffusivityU) || diffusivityU < 0)
+                throw new Error(`Chalkboard.diff.GrayScott: Parameter "diffusivityU" must be a finite number greater than or equal to 0.`);
+            if (!Number.isFinite(diffusivityV) || diffusivityV < 0)
+                throw new Error(`Chalkboard.diff.GrayScott: Parameter "diffusivityV" must be a finite number greater than or equal to 0.`);
+            const removal = feed + kill;
+            if (dimension === 1)
+                return Chalkboard.diff.init((t, x, u, ux, uxx) => {
+                    const uvv = u[0] * u[1] * u[1];
+                    return [diffusivityU * uxx[0] - uvv + feed * (1 - u[0]), diffusivityV * uxx[1] + uvv - removal * u[1]];
+                }, { dimension: 1, components: 2 });
+            return Chalkboard.diff.init((t, x, y, u, ux, uy, uxx, uyy) => {
+                const uvv = u[0] * u[1] * u[1];
+                return [diffusivityU * (uxx[0] + uyy[0]) - uvv + feed * (1 - u[0]), diffusivityV * (uxx[1] + uyy[1]) + uvv - removal * u[1]];
+            }, { dimension: 2, components: 2 });
+        };
+        diff_1.harmonic = (w = 1) => {
             if (!Number.isFinite(w) || w < 0)
                 throw new Error(`Chalkboard.diff.harmonic: Parameter "w" must be a finite number greater than or equal to 0.`);
             return Chalkboard.diff.init((t, y, dy) => -(w * w) * y);
         };
-        diff.harmonicDamped = (w = 1, zeta = 0.1) => {
+        diff_1.harmonicDamped = (w = 1, zeta = 0.1) => {
             if (!Number.isFinite(w) || w < 0)
                 throw new Error(`Chalkboard.diff.harmonicDamped: Parameter "w" must be a finite number greater than or equal to 0.`);
             if (!Number.isFinite(zeta) || zeta < 0)
                 throw new Error(`Chalkboard.diff.harmonicDamped: Parameter "zeta" must be a finite number greater than or equal to 0.`);
             return Chalkboard.diff.init((t, y, dy) => -2 * zeta * w * dy - (w * w) * y);
         };
-        diff.harmonicForced = (w, zeta, F) => {
+        diff_1.harmonicForced = (w, zeta, F) => {
             if (!Number.isFinite(w) || w < 0)
                 throw new Error(`Chalkboard.diff.harmonicForced: Parameter "w" must be a finite number greater than or equal to 0.`);
             if (!Number.isFinite(zeta) || zeta < 0)
@@ -5359,66 +6071,91 @@ var Chalkboard;
                 throw new Error(`Chalkboard.diff.harmonicForced: Parameter "F" must be a function.`);
             return Chalkboard.diff.init((t, y, dy) => F(t) - 2 * zeta * w * dy - (w * w) * y);
         };
-        diff.init = (rule, dimension) => {
+        diff_1.heat = (diffusivity = 1, dimension = 1) => {
+            if (dimension !== 1 && dimension !== 2)
+                throw new Error(`Chalkboard.diff.heat: Parameter "dimension" must be 1 or 2.`);
+            if (!Number.isFinite(diffusivity) || diffusivity < 0)
+                throw new Error(`Chalkboard.diff.heat: Parameter "diffusivity" must be a finite number greater than or equal to 0.`);
+            if (dimension === 1)
+                return Chalkboard.diff.init((t, x, u, ux, uxx) => diffusivity * uxx, { dimension: 1 });
+            return Chalkboard.diff.init((t, x, y, u, ux, uy, uxx, uyy) => diffusivity * (uxx + uyy), { dimension: 2 });
+        };
+        diff_1.init = (rule, config) => {
             if (typeof rule !== "function")
                 throw new Error(`Chalkboard.diff.init: Parameter "rule" must be a function.`);
-            if (typeof dimension === "number") {
-                if (!Number.isInteger(dimension) || dimension < 1)
-                    throw new Error(`Chalkboard.diff.init: Parameter "dimension" must be a positive integer.`);
-                const sys = rule;
-                const ode = {
-                    rule: (t, y) => {
-                        const out = sys(t, y);
-                        if (!Array.isArray(out))
-                            throw new Error(`Chalkboard.diff.init: System rule must return an array of numbers.`);
-                        if (out.length !== dimension)
-                            throw new Error(`Chalkboard.diff.init: System rule must return an array of length ${dimension}.`);
-                        if (out.length > 0 && !Number.isFinite(out[0]) || out.length > 1 && !Number.isFinite(out[out.length - 1]))
-                            throw new Error(`Chalkboard.diff.init: System rule output must begin and end with finite numbers.`);
-                        return out;
-                    },
-                    type: "system",
-                    order: 1,
-                    dimension
-                };
-                return ode;
+            if (config === undefined || typeof config === "number") {
+                const dimension = config;
+                if (typeof dimension === "number") {
+                    if (!Number.isInteger(dimension) || dimension < 1)
+                        throw new Error(`Chalkboard.diff.init: Parameter "dimension" must be a positive integer.`);
+                    const sys = rule;
+                    const ode = {
+                        rule: (t, y) => {
+                            const out = sys(t, y);
+                            if (!Array.isArray(out))
+                                throw new Error(`Chalkboard.diff.init: System rule must return an array of numbers.`);
+                            if (out.length !== dimension)
+                                throw new Error(`Chalkboard.diff.init: System rule must return an array of length ${dimension}.`);
+                            if (out.length > 0 && !Number.isFinite(out[0]) || out.length > 1 && !Number.isFinite(out[out.length - 1]))
+                                throw new Error(`Chalkboard.diff.init: System rule output must begin and end with finite numbers.`);
+                            return out;
+                        },
+                        type: "system",
+                        order: 1,
+                        dimension
+                    };
+                    return ode;
+                }
+                const arity = rule.length;
+                if (arity === 2) {
+                    const f = rule;
+                    return {
+                        rule: (t, y) => {
+                            if (y.length !== 1)
+                                throw new Error(`Chalkboard.diff.init: Internal error (expected dimension 1).`);
+                            const dy = f(t, y[0]);
+                            if (!Number.isFinite(dy))
+                                throw new Error(`Chalkboard.diff.init: Scalar rule must return a finite number.`);
+                            return [dy];
+                        },
+                        type: "single",
+                        order: 1,
+                        dimension: 1
+                    };
+                }
+                if (arity === 3) {
+                    const g = rule;
+                    return {
+                        rule: (t, y) => {
+                            if (y.length !== 2)
+                                throw new Error(`Chalkboard.diff.init: Internal error (expected dimension 2 for second-order scalar).`);
+                            const ddy = g(t, y[0], y[1]);
+                            if (!Number.isFinite(ddy))
+                                throw new Error(`Chalkboard.diff.init: Second-order scalar rule must return a finite number.`);
+                            return [y[1], ddy];
+                        },
+                        type: "single",
+                        order: 2,
+                        dimension: 2
+                    };
+                }
+                throw new Error(`Chalkboard.diff.init: Invalid "rule" arity. Expected (t,y) or (t,y,dy), or provide dimension for systems.`);
             }
-            const arity = rule.length;
-            if (arity === 2) {
-                const f = rule;
-                return {
-                    rule: (t, y) => {
-                        if (y.length !== 1)
-                            throw new Error(`Chalkboard.diff.init: Internal error (expected dimension 1).`);
-                        const dy = f(t, y[0]);
-                        if (!Number.isFinite(dy))
-                            throw new Error(`Chalkboard.diff.init: Scalar rule must return a finite number.`);
-                        return [dy];
-                    },
-                    type: "single",
-                    order: 1,
-                    dimension: 1
-                };
+            if (config !== null && typeof config === "object" && !Array.isArray(config)) {
+                const dimension = config.dimension;
+                if (dimension !== 1 && dimension !== 2)
+                    throw new Error(`Chalkboard.diff.init: Property "config.dimension" must be 1 or 2.`);
+                const order = config.order ?? 1;
+                if (order !== 0 && order !== 1 && order !== 2)
+                    throw new Error(`Chalkboard.diff.init: Property "config.order" must be 0, 1, or 2.`);
+                const components = config.components ?? 1;
+                if (!Number.isInteger(components) || components < 1)
+                    throw new Error(`Chalkboard.diff.init: Property "config.components" must be a positive integer.`);
+                return { rule: rule, order, dimension, components, type: "pde" };
             }
-            if (arity === 3) {
-                const g = rule;
-                return {
-                    rule: (t, y) => {
-                        if (y.length !== 2)
-                            throw new Error(`Chalkboard.diff.init: Internal error (expected dimension 2 for second-order scalar).`);
-                        const ddy = g(t, y[0], y[1]);
-                        if (!Number.isFinite(ddy))
-                            throw new Error(`Chalkboard.diff.init: Second-order scalar rule must return a finite number.`);
-                        return [y[1], ddy];
-                    },
-                    type: "single",
-                    order: 2,
-                    dimension: 2
-                };
-            }
-            throw new Error(`Chalkboard.diff.init: Invalid "rule" arity. Expected (t,y) or (t,y,dy), or provide dimension for systems.`);
+            throw new Error(`Chalkboard.diff.init: Parameter "config" must be a number or an object.`);
         };
-        diff.Kepler2D = (mu = 1) => {
+        diff_1.Kepler2D = (mu = 1) => {
             if (!Number.isFinite(mu) || mu < 0)
                 throw new Error(`Chalkboard.diff.Kepler2D: Parameter "mu" must be a finite non-negative number.`);
             return Chalkboard.diff.init((t, y) => {
@@ -5433,7 +6170,7 @@ var Chalkboard;
                 return [vx, vy, ax, ay];
             }, 4);
         };
-        diff.Kepler3D = (mu = 1) => {
+        diff_1.Kepler3D = (mu = 1) => {
             if (!Number.isFinite(mu) || mu < 0)
                 throw new Error(`Chalkboard.diff.Kepler3D: Parameter "mu" must be a finite non-negative number.`);
             return Chalkboard.diff.init((t, y) => {
@@ -5450,7 +6187,14 @@ var Chalkboard;
                 return [vx, vy, vz, ax, ay, az];
             }, 6);
         };
-        diff.linear1 = (a, b) => {
+        diff_1.Laplace = (dimension = 1) => {
+            if (dimension !== 1 && dimension !== 2)
+                throw new Error(`Chalkboard.diff.Laplace: Parameter "dimension" must be 1 or 2.`);
+            if (dimension === 1)
+                return Chalkboard.diff.init((t, x, u, ux, uxx) => uxx, { dimension: 1, order: 0 });
+            return Chalkboard.diff.init((t, x, y, u, ux, uy, uxx, uyy) => uxx + uyy, { dimension: 2, order: 0 });
+        };
+        diff_1.linear1 = (a, b) => {
             if ((!Number.isFinite(a)) && typeof a !== "function")
                 throw new Error(`Chalkboard.diff.linear1: Parameter "a" must be a finite number or a function.`);
             if ((!Number.isFinite(b)) && typeof b !== "function")
@@ -5459,7 +6203,7 @@ var Chalkboard;
             const B = typeof b === "number" ? (() => b) : b;
             return Chalkboard.diff.init((t, y) => A(t) * y + B(t));
         };
-        diff.linear2 = (a, b, c) => {
+        diff_1.linear2 = (a, b, c) => {
             if ((!Number.isFinite(a)) && typeof a !== "function")
                 throw new Error(`Chalkboard.diff.linear2: Parameter "a" must be a finite number or a function.`);
             if ((!Number.isFinite(b)) && typeof b !== "function")
@@ -5471,14 +6215,14 @@ var Chalkboard;
             const C = typeof c === "number" ? (() => c) : c;
             return Chalkboard.diff.init((t, y, dy) => A(t) * dy + B(t) * y + C(t));
         };
-        diff.logistic = (r = 1, K = 1) => {
+        diff_1.logistic = (r = 1, K = 1) => {
             if (!Number.isFinite(r))
                 throw new Error(`Chalkboard.diff.logistic: Parameter "r" must be a finite number.`);
             if (!Number.isFinite(K) || K === 0)
                 throw new Error(`Chalkboard.diff.logistic: Parameter "K" must be a finite non-zero number.`);
             return Chalkboard.diff.init((t, y) => r * y * (1 - y / K));
         };
-        diff.Lorenz = (sigma = 10, rho = 28, beta = 8 / 3) => {
+        diff_1.Lorenz = (sigma = 10, rho = 28, beta = 8 / 3) => {
             if (!Number.isFinite(sigma) || !Number.isFinite(rho) || !Number.isFinite(beta))
                 throw new Error(`Chalkboard.diff.Lorenz: Parameters "sigma", "rho", and "beta" must be finite numbers.`);
             return Chalkboard.diff.init((t, y) => {
@@ -5490,7 +6234,7 @@ var Chalkboard;
                 ];
             }, 3);
         };
-        diff.LotkaVolterra = (alpha = 1, beta = 1, gamma = 1, delta = 1) => {
+        diff_1.LotkaVolterra = (alpha = 1, beta = 1, gamma = 1, delta = 1) => {
             if (!Number.isFinite(alpha) || !Number.isFinite(beta) || !Number.isFinite(gamma) || !Number.isFinite(delta))
                 throw new Error(`Chalkboard.diff.LotkaVolterra: Parameters "alpha", "beta", "gamma", and "delta" must be finite numbers.`);
             return Chalkboard.diff.init((t, y) => {
@@ -5498,7 +6242,7 @@ var Chalkboard;
                 return [alpha * x - beta * x * p, delta * x * p - gamma * p];
             }, 2);
         };
-        diff.massSpringDamper = (m, c, k) => {
+        diff_1.massSpringDamper = (m, c, k) => {
             if (!Number.isFinite(m) || m === 0)
                 throw new Error(`Chalkboard.diff.massSpringDamper: Parameter "m" must be finite and non-zero.`);
             if (!Number.isFinite(c))
@@ -5507,7 +6251,7 @@ var Chalkboard;
                 throw new Error(`Chalkboard.diff.massSpringDamper: Parameter "k" must be a finite number.`);
             return Chalkboard.diff.init((t, x, v) => -(c / m) * v - (k / m) * x);
         };
-        diff.pendulum = (params = {}) => {
+        diff_1.pendulum = (params = {}) => {
             if (params === null || typeof params !== "object" || Array.isArray(params))
                 throw new Error(`Chalkboard.diff.pendulum: Parameter "params" must be an object.`);
             const g = params.g ?? 9.81;
@@ -5524,7 +6268,7 @@ var Chalkboard;
                 throw new Error(`Chalkboard.diff.pendulum: Property "params.tau" must be a function.`);
             return Chalkboard.diff.init((t, theta, omega) => tau(t) - b * omega - (g / L) * Math.sin(theta));
         };
-        diff.pendulumDrag = (params = {}) => {
+        diff_1.pendulumDrag = (params = {}) => {
             if (params === null || typeof params !== "object" || Array.isArray(params))
                 throw new Error(`Chalkboard.diff.pendulumDrag: Parameter "params" must be an object.`);
             const g = params.g ?? 9.81;
@@ -5547,12 +6291,12 @@ var Chalkboard;
                 return tau(t) - b * omega - quad - (g / L) * Math.sin(theta);
             });
         };
-        diff.pendulumDriven = (q = 0.5, A = 1.2, Omega = 2 / 3) => {
+        diff_1.pendulumDriven = (q = 0.5, A = 1.2, Omega = 2 / 3) => {
             if (!Number.isFinite(q) || !Number.isFinite(A) || !Number.isFinite(Omega))
                 throw new Error(`Chalkboard.diff.pendulumDriven: Parameters "q", "A", and "Omega" must be finite numbers.`);
             return Chalkboard.diff.init((t, theta, omega) => A * Math.cos(Omega * t) - q * omega - Math.sin(theta));
         };
-        diff.phase = (sol, i, j) => {
+        diff_1.phase = (sol, i, j) => {
             if (!sol || !Array.isArray(sol.t) || !Array.isArray(sol.y))
                 throw new Error(`Chalkboard.diff.phase: Invalid solution object.`);
             if (sol.t.length !== sol.y.length)
@@ -5574,25 +6318,89 @@ var Chalkboard;
             }
             return result;
         };
-        diff.sample = (sol, times) => {
+        diff_1.Poisson = (source = 0, dimension = 1) => {
+            if (dimension !== 1 && dimension !== 2)
+                throw new Error(`Chalkboard.diff.Poisson: Parameter "dimension" must be 1 or 2.`);
+            if (!Number.isFinite(source) && typeof source !== "function")
+                throw new Error(`Chalkboard.diff.Poisson: Parameter "source" must be a finite number or a function.`);
+            const f = typeof source === "number" ? ((x, y) => source) : source;
+            if (dimension === 1)
+                return Chalkboard.diff.init((t, x, u, ux, uxx) => uxx - f(x), { dimension: 1, order: 0 });
+            return Chalkboard.diff.init((t, x, y, u, ux, uy, uxx, uyy) => uxx + uyy - f(x, y), { dimension: 2, order: 0 });
+        };
+        diff_1.sample = (sol, times) => {
             if (!sol || !Array.isArray(sol.t) || !Array.isArray(sol.y))
                 throw new Error(`Chalkboard.diff.sample: Invalid solution object.`);
             if (!Array.isArray(times))
                 throw new Error(`Chalkboard.diff.sample: Parameter "times" must be an array.`);
             if (times.length > 0 && !Number.isFinite(times[0]) || times.length > 1 && !Number.isFinite(times[times.length - 1]))
                 throw new Error(`Chalkboard.diff.sample: Parameter "times" must begin and end with finite numbers.`);
+            const t = sol.t;
+            const y = sol.y;
+            if (t.length !== y.length || t.length === 0)
+                throw new Error(`Chalkboard.diff.sample: Invalid solution object.`);
+            if (t.length > 1) {
+                const s = Math.sign(t[1] - t[0]);
+                for (let i = 1; i < t.length; i++) {
+                    if (s === 0 || Math.sign(t[i] - t[i - 1]) !== s)
+                        throw new Error(`Chalkboard.diff.sample: Property "sol.t" must be strictly increasing or strictly decreasing.`);
+                }
+            }
+            const last = t.length - 1;
+            const descending = t[last] < t[0];
             const result = [];
             for (let i = 0; i < times.length; i++) {
-                result.push(Chalkboard.diff.at(sol, times[i]));
+                const time = times[i];
+                if (!Number.isFinite(time))
+                    throw new Error(`Chalkboard.diff.sample: Parameter "times" must contain finite numbers.`);
+                if (descending ? time >= t[0] : time <= t[0]) {
+                    result.push(y[0].slice());
+                    continue;
+                }
+                if (descending ? time <= t[last] : time >= t[last]) {
+                    result.push(y[last].slice());
+                    continue;
+                }
+                let lo = 0, hi = last;
+                while (hi - lo > 1) {
+                    const mid = Math.floor((lo + hi) / 2);
+                    if (descending ? t[mid] >= time : t[mid] <= time)
+                        lo = mid;
+                    else
+                        hi = mid;
+                }
+                const a = (time - t[lo]) / (t[hi] - t[lo]);
+                const row = [];
+                for (let k = 0; k < y[lo].length; k++)
+                    row.push((1 - a) * y[lo][k] + a * y[hi][k]);
+                result.push(row);
             }
             return result;
         };
-        diff.separable = (f, g) => {
+        diff_1.Schrodinger = (potential = 0, nonlinearity = 0, dimension = 1) => {
+            if (dimension !== 1 && dimension !== 2)
+                throw new Error(`Chalkboard.diff.Schrodinger: Parameter "dimension" must be 1 or 2.`);
+            if (!Number.isFinite(potential) && typeof potential !== "function")
+                throw new Error(`Chalkboard.diff.Schrodinger: Parameter "potential" must be a finite number or a function.`);
+            if (!Number.isFinite(nonlinearity))
+                throw new Error(`Chalkboard.diff.Schrodinger: Parameter "nonlinearity" must be a finite number.`);
+            const V = typeof potential === "number" ? ((x, y) => potential) : potential;
+            if (dimension === 1)
+                return Chalkboard.diff.init((t, x, u, ux, uxx) => {
+                    const W = V(x) + nonlinearity * (u[0] * u[0] + u[1] * u[1]);
+                    return [-0.5 * uxx[1] + W * u[1], 0.5 * uxx[0] - W * u[0]];
+                }, { dimension: 1, components: 2 });
+            return Chalkboard.diff.init((t, x, y, u, ux, uy, uxx, uyy) => {
+                const W = V(x, y) + nonlinearity * (u[0] * u[0] + u[1] * u[1]);
+                return [-0.5 * (uxx[1] + uyy[1]) + W * u[1], 0.5 * (uxx[0] + uyy[0]) - W * u[0]];
+            }, { dimension: 2, components: 2 });
+        };
+        diff_1.separable = (f, g) => {
             if (typeof f !== "function" || typeof g !== "function")
                 throw new Error(`Chalkboard.diff.separable: Parameters "f" and "g" must be functions.`);
             return Chalkboard.diff.init((t, y) => f(t) * g(y));
         };
-        diff.SEIR = (beta = 1, sigma = 1, gamma = 1) => {
+        diff_1.SEIR = (beta = 1, sigma = 1, gamma = 1) => {
             if (!Number.isFinite(beta) || !Number.isFinite(sigma) || !Number.isFinite(gamma))
                 throw new Error(`Chalkboard.diff.SEIR: Parameters "beta", "sigma", and "gamma" must be finite numbers.`);
             return Chalkboard.diff.init((t, y) => {
@@ -5606,7 +6414,14 @@ var Chalkboard;
                 ];
             }, 4);
         };
-        diff.SIR = (beta = 1, gamma = 1) => {
+        diff_1.sineGordon = (dimension = 1) => {
+            if (dimension !== 1 && dimension !== 2)
+                throw new Error(`Chalkboard.diff.sineGordon: Parameter "dimension" must be 1 or 2.`);
+            if (dimension === 1)
+                return Chalkboard.diff.init((t, x, u, ux, uxx) => uxx - Math.sin(u), { dimension: 1, order: 2 });
+            return Chalkboard.diff.init((t, x, y, u, ux, uy, uxx, uyy) => uxx + uyy - Math.sin(u), { dimension: 2, order: 2 });
+        };
+        diff_1.SIR = (beta = 1, gamma = 1) => {
             if (!Number.isFinite(beta) || !Number.isFinite(gamma))
                 throw new Error(`Chalkboard.diff.SIR: Parameters "beta" and "gamma" must be finite numbers.`);
             return Chalkboard.diff.init((t, y) => {
@@ -5614,139 +6429,155 @@ var Chalkboard;
                 return [-beta * S * I, beta * S * I - gamma * I, gamma * I];
             }, 3);
         };
-        diff.SIS = (beta = 1, gamma = 0.5) => {
+        diff_1.SIS = (beta = 1, gamma = 0.5) => {
             if (!Number.isFinite(beta) || !Number.isFinite(gamma))
                 throw new Error(`Chalkboard.diff.SIS: Parameters "beta" and "gamma" must be finite numbers.`);
             return Chalkboard.diff.init((t, I) => beta * I * (1 - I) - gamma * I);
         };
-        diff.solve = (ode, config) => {
-            if (!ode || typeof ode !== "object")
-                throw new Error(`Chalkboard.diff.solve: Parameter "ode" must be a ChalkboardODE.`);
-            if (typeof ode.rule !== "function")
-                throw new Error(`Chalkboard.diff.solve: "ode.rule" must be a function.`);
-            if (!Number.isInteger(ode.dimension) || ode.dimension < 1)
-                throw new Error(`Chalkboard.diff.solve: Property "ode.dimension" must be a positive integer.`);
+        diff_1.snapshot = (sol, time, component = 0) => {
+            if (!sol || !Array.isArray(sol.t) || !Array.isArray(sol.y) || !sol.grid || !Array.isArray(sol.grid.x))
+                throw new Error(`Chalkboard.diff.snapshot: Parameter "sol" must have properties "t", "y", and "grid.x" as arrays.`);
+            if (sol.grid.y !== undefined && !Array.isArray(sol.grid.y))
+                throw new Error(`Chalkboard.diff.snapshot: Property "sol.grid.y" must be an array if it is provided.`);
+            if (!Number.isFinite(time))
+                throw new Error(`Chalkboard.diff.snapshot: Parameter "time" must be a finite number.`);
+            const nx = sol.grid.x.length, ny = sol.grid.y ? sol.grid.y.length : 1;
+            const N = nx * ny;
+            if (N === 0 || sol.y.length === 0 || !Array.isArray(sol.y[0]) || sol.y[0].length === 0 || !Number.isInteger(sol.y[0].length / N))
+                throw new Error(`Chalkboard.diff.snapshot: Property "sol.y" must contain a whole number of fields on the grid.`);
+            const fields = sol.y[0].length / N;
+            if (!Number.isInteger(component) || component < 0 || component >= fields)
+                throw new Error(`Chalkboard.diff.snapshot: Parameter "component" must be an integer from 0 to ${fields - 1}.`);
+            const field = Chalkboard.diff.at(sol, time).slice(component * N, (component + 1) * N);
+            if (!sol.grid.y)
+                return field;
+            const result = [];
+            for (let j = 0; j < ny; j++)
+                result.push(field.slice(j * nx, (j + 1) * nx));
+            return result;
+        };
+        diff_1.solve = (diff, config) => {
+            if (!diff || typeof diff !== "object")
+                throw new Error(`Chalkboard.diff.solve: Parameter "diff" must be a ChalkboardODE or ChalkboardPDE.`);
+            if (typeof diff.rule !== "function")
+                throw new Error(`Chalkboard.diff.solve: "diff.rule" must be a function.`);
+            if (!Number.isInteger(diff.dimension) || diff.dimension < 1)
+                throw new Error(`Chalkboard.diff.solve: Property "diff.dimension" must be a positive integer.`);
             if (typeof config !== "object" || config === null)
                 throw new Error(`Chalkboard.diff.solve: Parameter "config" must be an object.`);
-            if (typeof config.t1 !== "number" || !Number.isFinite(config.t1))
+            const steady = diff.type === "pde" && diff.order === 0;
+            if (!steady && (typeof config.t1 !== "number" || !Number.isFinite(config.t1)))
                 throw new Error(`Chalkboard.diff.solve: "config.t1" must be a finite number.`);
             const t0 = config.t0 ?? 0;
             if (!Number.isFinite(t0))
                 throw new Error(`Chalkboard.diff.solve: "config.t0" must be a finite number.`);
-            if (config.t1 === t0)
+            if (!steady && config.t1 === t0)
                 throw new Error(`Chalkboard.diff.solve: "config.t1" must be different from "config.t0".`);
             const method = (config.method ?? "rk4").toLowerCase();
-            if (["euler", "midpoint", "heun", "ralston", "rk4"].indexOf(method) === -1)
+            if (!steady && ["euler", "midpoint", "heun", "ralston", "rk4", "backwardeuler", "cranknicolson", "bdf2"].indexOf(method) === -1)
                 throw new Error(`Chalkboard.diff.solve: Unknown method.`);
-            let y0;
-            let keys;
-            if (typeof config.y0 === "number" && Number.isFinite(config.y0)) {
-                if (ode.dimension !== 1)
-                    throw new Error(`Chalkboard.diff.solve: Property "config.y0" can be a scalar only when property "ode.dimension" is equal to 1.`);
-                y0 = [config.y0];
-            }
-            else if (Array.isArray(config.y0)) {
-                if (config.y0.length !== ode.dimension)
-                    throw new Error(`Chalkboard.diff.solve: Property "config.y0" must have length ${ode.dimension}.`);
-                if (config.y0.length > 0 && !Number.isFinite(config.y0[0]) || config.y0.length > 1 && !Number.isFinite(config.y0[config.y0.length - 1]))
-                    throw new Error(`Chalkboard.diff.solve: Parameter "config.y0" must begin and end with finite numbers.`);
-                y0 = config.y0.slice();
-            }
-            else {
-                if (typeof config.y0 !== "object" || config.y0 === null)
-                    throw new Error(`Chalkboard.diff.solve: Property "config.y0" must be a number, number array, or object.`);
-                const y0obj = config.y0;
-                if (ode.type === "single" && ode.order === 2) {
-                    if (("y0" in y0obj) && ("dy0" in y0obj)) {
-                        const a = y0obj.y0;
-                        const b = y0obj.dy0;
-                        if (!Number.isFinite(a) || !Number.isFinite(b))
-                            throw new Error(`Chalkboard.diff.solve: Properties "config.y0.y0" and "config.y0.dy0" must be finite numbers.`);
-                        y0 = [a, b];
-                        if (config.returnObject)
-                            keys = ["y", "dy"];
+            if (!steady && config.frames !== undefined && (!Number.isInteger(config.frames) || config.frames < 2))
+                throw new Error(`Chalkboard.diff.solve: Property "config.frames" must be an integer greater than or equal to 2.`);
+            const { rule: f, y0, keys, grid, mesh } = $prepare(diff, config, "Chalkboard.diff.solve");
+            if (steady) {
+                const M = y0.length;
+                const layout = $layout(M, mesh);
+                const perm = layout.perm;
+                const singular = `Chalkboard.diff.solve: The linearized equations are singular; a steady-state problem may need a fixed-value boundary or a term that fixes the solution's level.`;
+                const largest = (v) => {
+                    let result = 0;
+                    for (let i = 0; i < v.length; i++)
+                        result = Math.max(result, Math.abs(v[i]));
+                    return result;
+                };
+                const b = new Float64Array(M);
+                const delta = new Array(M);
+                let u = y0.slice();
+                let r = f(t0, u);
+                let band = $jacobian(f, t0, u, r, layout, 0, -1);
+                if (!band)
+                    throw new Error(singular);
+                let fresh = true, prev = Infinity, converged = false;
+                for (let iteration = 0; iteration < 50 && !converged; iteration++) {
+                    for (let s = 0; s < M; s++)
+                        b[perm[s]] = -r[s];
+                    $backsolve(band, b);
+                    let size = 0, finite = true;
+                    for (let s = 0; s < M; s++) {
+                        delta[s] = b[perm[s]];
+                        const v = Math.abs(delta[s]);
+                        if (!Number.isFinite(v))
+                            finite = false;
+                        else if (v > size)
+                            size = v;
                     }
-                    else if (("y" in y0obj) && ("dy" in y0obj)) {
-                        const a = y0obj.y;
-                        const b = y0obj.dy;
-                        if (!Number.isFinite(a) || !Number.isFinite(b))
-                            throw new Error(`Chalkboard.diff.solve: Properties "config.y0.y" and "config.y0.dy" must be finite numbers.`);
-                        y0 = [a, b];
-                        if (config.returnObject)
-                            keys = ["y", "dy"];
+                    if (!finite)
+                        break;
+                    if (size > 0.5 * prev && !fresh) {
+                        band = $jacobian(f, t0, u, r, layout, 0, -1);
+                        if (!band)
+                            throw new Error(singular);
+                        fresh = true;
+                        prev = Infinity;
+                        continue;
                     }
-                    else {
-                        throw new Error(`Chalkboard.diff.solve: For second-order scalar, provide initial conditions as { y0, dy0 } or { y, dy }.`);
+                    const residual = largest(r), tolerance = 1e-10 * (1 + largest(u));
+                    let lambda = 1, trial = u, trialResidual = r, failure = null, accepted = false;
+                    for (let halving = 0; halving <= 12; halving++) {
+                        trial = new Array(M);
+                        for (let s = 0; s < M; s++)
+                            trial[s] = u[s] + lambda * delta[s];
+                        failure = null;
+                        try {
+                            trialResidual = f(t0, trial);
+                        }
+                        catch (error) {
+                            failure = error;
+                        }
+                        if (failure === null && (largest(trialResidual) < residual || lambda * size <= tolerance)) {
+                            accepted = true;
+                            break;
+                        }
+                        if (halving < 12)
+                            lambda /= 2;
                     }
+                    if (!accepted && failure !== null)
+                        throw failure;
+                    u = trial;
+                    r = trialResidual;
+                    prev = size;
+                    fresh = false;
+                    if (lambda * size <= 1e-10 * (1 + largest(u)))
+                        converged = true;
                 }
-                else if (ode.dimension === 1 && ("y0" in y0obj) && typeof y0obj.y0 === "number" && Number.isFinite(y0obj.y0)) {
-                    y0 = [y0obj.y0];
-                    if (config.returnObject)
-                        keys = ["y"];
-                }
-                else if (ode.dimension === 1 && ("y" in y0obj) && typeof y0obj.y === "number" && Number.isFinite(y0obj.y)) {
-                    y0 = [y0obj.y];
-                    if (config.returnObject)
-                        keys = ["y"];
-                }
-                else if ("y0" in y0obj && Array.isArray(y0obj.y0)) {
-                    const arr = y0obj.y0;
-                    if (arr.length !== ode.dimension)
-                        throw new Error(`Chalkboard.diff.solve: Property "config.y0.y0" must have length ${ode.dimension}.`);
-                    if (arr.length > 0 && !Number.isFinite(arr[0]) || arr.length > 1 && !Number.isFinite(arr[arr.length - 1]))
-                        throw new Error(`Chalkboard.diff.solve: Property "config.y0.y0" must begin and end with finite numbers.`);
-                    y0 = arr.slice();
-                }
-                else {
-                    keys = Object.keys(config.y0).sort();
-                    if (keys.length !== ode.dimension)
-                        throw new Error(`Chalkboard.diff.solve: Property "config.y0" must have exactly ${ode.dimension} numeric properties, but it has ${keys.length}.`);
-                    if (keys.length > 0 && !Number.isFinite(config.y0[keys[0]]) || keys.length > 1 && !Number.isFinite(config.y0[keys[keys.length - 1]]))
-                        throw new Error(`Chalkboard.diff.solve: Parameter "config.y0" must begin and end with finite numeric properties.`);
-                    const arr = [];
-                    for (let i = 0; i < keys.length; i++) {
-                        const v = config.y0[keys[i]];
-                        arr.push(v);
-                    }
-                    y0 = arr;
-                }
+                if (!converged)
+                    throw new Error(`Chalkboard.diff.solve: Newton's method did not converge for the steady-state problem; it may be singular or need a better initial guess in "config.y0".`);
+                return { t: [t0], y: [u], grid };
             }
-            if (config.returnObject && !keys) {
-                if (ode.type === "single" && ode.order === 2 && ode.dimension === 2) {
-                    keys = ["y", "dy"];
-                }
-                else if (ode.dimension === 1) {
-                    keys = ["y"];
-                }
-                else {
-                    keys = Array.from({ length: ode.dimension }, (_, i) => `y${i + 1}`);
-                }
-            }
+            const t1 = config.t1;
             let h;
             let steps;
             if (typeof config.h === "number") {
                 if (typeof config.h !== "number" || !Number.isFinite(config.h) || config.h === 0)
                     throw new Error(`Chalkboard.diff.solve: "config.h" must be a finite non-zero number.`);
                 h = config.h;
-                steps = Math.max(1, Math.floor(Math.abs((config.t1 - t0) / h)));
-                h = (config.t1 - t0) / steps;
+                steps = Math.max(1, Math.floor(Math.abs((t1 - t0) / h)));
+                h = (t1 - t0) / steps;
             }
             else if (typeof config.steps === "number") {
                 if (!Number.isInteger(config.steps) || config.steps < 1)
                     throw new Error(`Chalkboard.diff.solve: "config.steps" must be an integer greater than or equal to 1.`);
                 steps = config.steps;
-                h = (config.t1 - t0) / steps;
+                h = (t1 - t0) / steps;
             }
             else {
                 throw new Error(`Chalkboard.diff.solve: Provide either "config.h" or "config.steps".`);
             }
             const add = (a, b) => Chalkboard.stat.add(a, b);
             const scl = (a, k) => Chalkboard.stat.scl(a, k);
-            const f = ode.rule;
-            const t = new Array(steps + 1);
-            const y = new Array(steps + 1);
-            t[0] = t0;
-            y[0] = y0.slice();
+            const frames = Math.min(config.frames ?? (grid ? 101 : steps + 1), steps + 1);
+            const t = [t0];
+            const y = [y0.slice()];
             const stepper = (() => {
                 if (method === "euler")
                     return (f, t, y, h) => {
@@ -5784,15 +6615,121 @@ var Chalkboard;
                     return add(y, scl(total, h / 6));
                 };
             })();
-            for (let i = 0; i < steps; i++) {
-                const ti = t[i];
-                const yi = y[i];
-                const yNext = stepper(f, ti, yi, h);
-                t[i + 1] = ti + h;
-                y[i + 1] = yNext;
+            if (method === "backwardeuler" || method === "cranknicolson" || method === "bdf2") {
+                const M = y0.length;
+                const layout = $layout(M, mesh);
+                const perm = layout.perm;
+                const b = new Float64Array(M);
+                const c = new Array(M), G = new Array(M), delta = new Array(M);
+                let band = null;
+                let bandGamma = NaN, lastIterations = 0;
+                let yn = y0.slice(), yPrev = y0;
+                let frame = 1;
+                let target = Math.round(steps / (frames - 1));
+                for (let n = 0; n < steps; n++) {
+                    const tn = t0 + n * h, tn1 = n + 1 === steps ? t1 : t0 + (n + 1) * h;
+                    const bdf = method === "bdf2" && n > 0;
+                    const gamma = method === "cranknicolson" ? 1 / 2 : bdf ? 2 / 3 : 1;
+                    const gh = gamma * h;
+                    if (method === "cranknicolson") {
+                        const fn = f(tn, yn);
+                        for (let i = 0; i < M; i++)
+                            c[i] = yn[i] + (h / 2) * fn[i];
+                    }
+                    else if (bdf) {
+                        for (let i = 0; i < M; i++)
+                            c[i] = (4 / 3) * yn[i] - (1 / 3) * yPrev[i];
+                    }
+                    else {
+                        for (let i = 0; i < M; i++)
+                            c[i] = yn[i];
+                    }
+                    const z = yn.slice();
+                    let fz = f(tn1, z);
+                    let fresh = false;
+                    const refresh = () => {
+                        band = $jacobian(f, tn1, z, fz, layout, 1, gh);
+                        if (!band)
+                            throw new Error(`Chalkboard.diff.solve: The linearized equations of an implicit step are singular at time ${tn1}.`);
+                        bandGamma = gamma;
+                        fresh = true;
+                    };
+                    if (!band || gamma !== bandGamma || lastIterations > 4)
+                        refresh();
+                    let prev = Infinity, failures = 0, iterations = 0, converged = false, stale = true;
+                    while (iterations < 25) {
+                        iterations++;
+                        if (stale)
+                            for (let s = 0; s < M; s++)
+                                G[s] = z[s] - c[s] - gh * fz[s];
+                        for (let s = 0; s < M; s++)
+                            b[perm[s]] = -G[s];
+                        $backsolve(band, b);
+                        let size = 0, finite = true;
+                        for (let s = 0; s < M; s++) {
+                            delta[s] = b[perm[s]];
+                            const v = Math.abs(delta[s]);
+                            if (!Number.isFinite(v))
+                                finite = false;
+                            else if (v > size)
+                                size = v;
+                        }
+                        if (!finite)
+                            break;
+                        if (size > 0.5 * prev) {
+                            failures++;
+                            if (fresh && failures >= 2)
+                                break;
+                            refresh();
+                            prev = Infinity;
+                            stale = false;
+                            continue;
+                        }
+                        let scale = 0;
+                        for (let s = 0; s < M; s++) {
+                            z[s] += delta[s];
+                            scale = Math.max(scale, Math.abs(z[s]));
+                        }
+                        fresh = false;
+                        prev = size;
+                        if (size <= 1e-10 * (1 + scale)) {
+                            converged = true;
+                            break;
+                        }
+                        fz = f(tn1, z);
+                        stale = true;
+                    }
+                    if (!converged)
+                        throw new Error(`Chalkboard.diff.solve: Newton's method did not converge at time ${tn1}; a smaller step size may be needed.`);
+                    lastIterations = iterations;
+                    yPrev = yn;
+                    yn = z;
+                    if (n + 1 === target) {
+                        t.push(tn1);
+                        y.push(z);
+                        frame++;
+                        target = Math.round(frame * steps / (frames - 1));
+                    }
+                }
+            }
+            else {
+                let yi = y[0];
+                let frame = 1;
+                let target = Math.round(steps / (frames - 1));
+                for (let i = 0; i < steps; i++) {
+                    yi = stepper(f, t0 + i * h, yi, h);
+                    if (i + 1 === target) {
+                        t.push(i + 1 === steps ? t1 : t0 + (i + 1) * h);
+                        y.push(yi);
+                        frame++;
+                        target = Math.round(frame * steps / (frames - 1));
+                    }
+                }
             }
             const result = { t, y };
-            if (config.returnObject && keys && keys.length === ode.dimension) {
+            if (grid)
+                result.grid = grid;
+            if (config.returnObject && keys && keys.length === diff.dimension) {
                 result.yObj = y.map((row) => {
                     const obj = {};
                     for (let i = 0; i < keys.length; i++)
@@ -5802,15 +6739,17 @@ var Chalkboard;
             }
             return result;
         };
-        diff.solveAdaptive = (ode, config) => {
-            if (!ode || typeof ode !== "object")
-                throw new Error(`Chalkboard.diff.solveAdaptive: Parameter "ode" must be a ChalkboardODE.`);
-            if (typeof ode.rule !== "function")
-                throw new Error(`Chalkboard.diff.solveAdaptive: "ode.rule" must be a function.`);
-            if (!Number.isInteger(ode.dimension) || ode.dimension < 1)
-                throw new Error(`Chalkboard.diff.solveAdaptive: Property "ode.dimension" must be a positive integer.`);
+        diff_1.solveAdaptive = (diff, config) => {
+            if (!diff || typeof diff !== "object")
+                throw new Error(`Chalkboard.diff.solveAdaptive: Parameter "diff" must be a ChalkboardODE or ChalkboardPDE.`);
+            if (typeof diff.rule !== "function")
+                throw new Error(`Chalkboard.diff.solveAdaptive: "diff.rule" must be a function.`);
+            if (!Number.isInteger(diff.dimension) || diff.dimension < 1)
+                throw new Error(`Chalkboard.diff.solveAdaptive: Property "diff.dimension" must be a positive integer.`);
             if (typeof config !== "object" || config === null)
                 throw new Error(`Chalkboard.diff.solveAdaptive: Parameter "config" must be an object.`);
+            if (diff.type === "pde" && diff.order === 0)
+                throw new Error(`Chalkboard.diff.solveAdaptive: Steady-state partial differential equations must be solved with Chalkboard.diff.solve.`);
             if (typeof config.t1 !== "number" || !Number.isFinite(config.t1))
                 throw new Error(`Chalkboard.diff.solveAdaptive: "config.t1" must be a finite number.`);
             const t0 = config.t0 ?? 0;
@@ -5827,87 +6766,9 @@ var Chalkboard;
             const maxSteps = config.maxSteps ?? 100000;
             if (!Number.isInteger(maxSteps) || maxSteps < 1)
                 throw new Error(`Chalkboard.diff.solveAdaptive: Property "config.maxSteps" must be a positive integer.`);
-            let y0;
-            let keys;
-            if (typeof config.y0 === "number" && Number.isFinite(config.y0)) {
-                if (ode.dimension !== 1)
-                    throw new Error(`Chalkboard.diff.solveAdaptive: Property "config.y0" can be a scalar only when property "ode.dimension" is equal to 1.`);
-                y0 = [config.y0];
-            }
-            else if (Array.isArray(config.y0)) {
-                if (config.y0.length !== ode.dimension)
-                    throw new Error(`Chalkboard.diff.solveAdaptive: Property "config.y0" must have length ${ode.dimension}.`);
-                if (config.y0.length > 0 && !Number.isFinite(config.y0[0]) || config.y0.length > 1 && !Number.isFinite(config.y0[config.y0.length - 1]))
-                    throw new Error(`Chalkboard.diff.solveAdaptive: Parameter "config.y0" must begin and end with finite numbers.`);
-                y0 = config.y0.slice();
-            }
-            else {
-                if (typeof config.y0 !== "object" || config.y0 === null)
-                    throw new Error(`Chalkboard.diff.solveAdaptive: Property "config.y0" must be a number, number array, or object.`);
-                const y0obj = config.y0;
-                if (ode.type === "single" && ode.order === 2) {
-                    if (("y0" in y0obj) && ("dy0" in y0obj)) {
-                        const a = y0obj.y0;
-                        const b = y0obj.dy0;
-                        if (!Number.isFinite(a) || !Number.isFinite(b))
-                            throw new Error(`Chalkboard.diff.solveAdaptive: Properties "config.y0.y0" and "config.y0.dy0" must be finite numbers.`);
-                        y0 = [a, b];
-                        if (config.returnObject)
-                            keys = ["y", "dy"];
-                    }
-                    else if (("y" in y0obj) && ("dy" in y0obj)) {
-                        const a = y0obj.y;
-                        const b = y0obj.dy;
-                        if (!Number.isFinite(a) || !Number.isFinite(b))
-                            throw new Error(`Chalkboard.diff.solveAdaptive: Properties "config.y0.y" and "config.y0.dy" must be finite numbers.`);
-                        y0 = [a, b];
-                        if (config.returnObject)
-                            keys = ["y", "dy"];
-                    }
-                    else {
-                        throw new Error(`Chalkboard.diff.solveAdaptive: For second-order scalar, provide initial conditions as { y0, dy0 } or { y, dy }.`);
-                    }
-                }
-                else if (ode.dimension === 1 && ("y0" in y0obj) && typeof y0obj.y0 === "number" && Number.isFinite(y0obj.y0)) {
-                    y0 = [y0obj.y0];
-                    if (config.returnObject)
-                        keys = ["y"];
-                }
-                else if (ode.dimension === 1 && ("y" in y0obj) && typeof y0obj.y === "number" && Number.isFinite(y0obj.y)) {
-                    y0 = [y0obj.y];
-                    if (config.returnObject)
-                        keys = ["y"];
-                }
-                else if ("y0" in y0obj && Array.isArray(y0obj.y0)) {
-                    const arr = y0obj.y0;
-                    if (arr.length !== ode.dimension)
-                        throw new Error(`Chalkboard.diff.solveAdaptive: Property "config.y0.y0" must have length ${ode.dimension}.`);
-                    if (arr.length > 0 && !Number.isFinite(arr[0]) || arr.length > 1 && !Number.isFinite(arr[arr.length - 1]))
-                        throw new Error(`Chalkboard.diff.solveAdaptive: Property "config.y0.y0" must begin and end with finite numbers.`);
-                    y0 = arr.slice();
-                }
-                else {
-                    keys = Object.keys(config.y0).sort();
-                    if (keys.length !== ode.dimension)
-                        throw new Error(`Chalkboard.diff.solveAdaptive: Property "config.y0" must have exactly ${ode.dimension} numeric properties, but it has ${keys.length}.`);
-                    if (keys.length > 0 && !Number.isFinite(config.y0[keys[0]]) || keys.length > 1 && !Number.isFinite(config.y0[keys[keys.length - 1]]))
-                        throw new Error(`Chalkboard.diff.solveAdaptive: Parameter "config.y0" must begin and end with finite numeric properties.`);
-                    const arr = [];
-                    for (let i = 0; i < keys.length; i++) {
-                        const v = config.y0[keys[i]];
-                        arr.push(v);
-                    }
-                    y0 = arr;
-                }
-            }
-            if (config.returnObject && !keys) {
-                if (ode.type === "single" && ode.order === 2 && ode.dimension === 2)
-                    keys = ["y", "dy"];
-                else if (ode.dimension === 1)
-                    keys = ["y"];
-                else
-                    keys = Array.from({ length: ode.dimension }, (_, i) => `y${i + 1}`);
-            }
+            if (config.frames !== undefined && (!Number.isInteger(config.frames) || config.frames < 2))
+                throw new Error(`Chalkboard.diff.solveAdaptive: Property "config.frames" must be an integer greater than or equal to 2.`);
+            const { rule: f, y0, keys, grid } = $prepare(diff, config, "Chalkboard.diff.solveAdaptive");
             const sign = Math.sign(config.t1 - t0);
             let h = config.h0 ?? (config.t1 - t0) / 100;
             if (!Number.isFinite(h) || h === 0)
@@ -5926,9 +6787,12 @@ var Chalkboard;
             };
             const add = (a, b) => Chalkboard.stat.add(a, b);
             const scl = (a, k) => Chalkboard.stat.scl(a, k);
-            const f = ode.rule;
+            const frames = config.frames ?? (grid ? 101 : undefined);
             const t = [t0];
             const y = [y0.slice()];
+            let tCurr = t0;
+            let yCurr = y[0];
+            let frame = 1;
             const c2 = 1 / 5;
             const c3 = 3 / 10;
             const c4 = 4 / 5;
@@ -5961,14 +6825,14 @@ var Chalkboard;
             let iter = 0;
             while (iter < maxSteps) {
                 iter++;
-                const ti = t[t.length - 1];
-                const yi = y[y.length - 1];
+                const ti = tCurr;
+                const yi = yCurr;
                 if ((sign > 0 && ti >= config.t1) || (sign < 0 && ti <= config.t1))
                     break;
                 const remaining = config.t1 - ti;
-                if (Math.abs(h) > Math.abs(remaining))
-                    h = remaining;
                 h = clampAbs(h, hMin, hMax);
+                if (Math.abs(h) >= Math.abs(remaining))
+                    h = remaining;
                 const k1 = f(ti, yi);
                 const y2 = add(yi, scl(k1, h * a21));
                 const k2 = f(ti + c2 * h, y2);
@@ -5990,9 +6854,32 @@ var Chalkboard;
                 const minFactor = 0.2;
                 const maxFactor = 5.0;
                 if (e <= 1) {
-                    const tNext = ti + h;
-                    t.push(tNext);
-                    y.push(yNext5);
+                    const tNext = h === remaining ? config.t1 : ti + h;
+                    if (frames === undefined) {
+                        t.push(tNext);
+                        y.push(yNext5);
+                    }
+                    else {
+                        while (frame < frames) {
+                            const tau = frame === frames - 1 ? config.t1 : t0 + frame * (config.t1 - t0) / (frames - 1);
+                            if (tNext !== config.t1 && (sign > 0 ? tau > tNext : tau < tNext))
+                                break;
+                            if (frame === frames - 1) {
+                                y.push(yNext5);
+                            }
+                            else {
+                                const a = (tau - ti) / (tNext - ti);
+                                const row = new Array(yi.length);
+                                for (let k = 0; k < yi.length; k++)
+                                    row[k] = (1 - a) * yi[k] + a * yNext5[k];
+                                y.push(row);
+                            }
+                            t.push(tau);
+                            frame++;
+                        }
+                    }
+                    tCurr = tNext;
+                    yCurr = yNext5;
                     const factor = e === 0 ? maxFactor : Math.min(maxFactor, Math.max(minFactor, safety * Math.pow(1 / e, 1 / 5)));
                     h = h * factor;
                 }
@@ -6003,10 +6890,13 @@ var Chalkboard;
                         throw new Error(`Chalkboard.diff.solveAdaptive: Step size became smaller than the minimum step size.`);
                 }
             }
-            if (iter >= maxSteps)
+            const tEnd = tCurr;
+            if ((sign > 0 && tEnd < config.t1) || (sign < 0 && tEnd > config.t1))
                 throw new Error(`Chalkboard.diff.solveAdaptive: Property "config.maxSteps" cannot be exceeded; its value is ${maxSteps}.`);
             const result = { t, y };
-            if (config.returnObject && keys && keys.length === ode.dimension) {
+            if (grid)
+                result.grid = grid;
+            if (config.returnObject && keys && keys.length === diff.dimension) {
                 result.yObj = y.map((row) => {
                     const obj = {};
                     for (let i = 0; i < keys.length; i++)
@@ -6016,13 +6906,25 @@ var Chalkboard;
             }
             return result;
         };
-        diff.toScalarSeries = (sol) => {
+        diff_1.toScalarSeries = (sol) => {
             if (sol === null || typeof sol !== "object")
                 throw new Error(`Chalkboard.diff.toScalarSeries: Parameter "sol" must be an object.`);
             const result = [];
             for (let i = 0; i < sol.y.length; i++)
                 result.push(sol.y[i][0]);
             return result;
+        };
+        diff_1.wave = (speed = 1, damping = 0, dimension = 1) => {
+            if (dimension !== 1 && dimension !== 2)
+                throw new Error(`Chalkboard.diff.wave: Parameter "dimension" must be 1 or 2.`);
+            if (!Number.isFinite(speed) || speed < 0)
+                throw new Error(`Chalkboard.diff.wave: Parameter "speed" must be a finite number greater than or equal to 0.`);
+            if (!Number.isFinite(damping) || damping < 0)
+                throw new Error(`Chalkboard.diff.wave: Parameter "damping" must be a finite number greater than or equal to 0.`);
+            const c2 = speed * speed;
+            if (dimension === 1)
+                return Chalkboard.diff.init((t, x, u, ux, uxx, ut) => c2 * uxx - damping * ut, { dimension: 1, order: 2 });
+            return Chalkboard.diff.init((t, x, y, u, ux, uy, uxx, uyy, uxy, ut) => c2 * (uxx + uyy) - damping * ut, { dimension: 2, order: 2 });
         };
     })(diff = Chalkboard.diff || (Chalkboard.diff = {}));
 })(Chalkboard || (Chalkboard = {}));
@@ -6439,6 +7341,61 @@ var Chalkboard;
             }
             throw new Error(`${caller}: Parameter "vect" must be a vector with 2, 3, or 4 finite components.`);
         };
+        const $minor = (matr, row, col) => {
+            return matr.slice(0, row).concat(matr.slice(row + 1)).map((r) => r.slice(0, col).concat(r.slice(col + 1)));
+        };
+        const $reduce = (matr) => {
+            const result = matr.map((r) => r.slice());
+            const rows = result.length, cols = rows > 0 ? result[0].length : 0;
+            let scale = 0;
+            for (let i = 0; i < rows; i++) {
+                for (let j = 0; j < cols; j++) {
+                    if (Math.abs(result[i][j]) > scale)
+                        scale = Math.abs(result[i][j]);
+                }
+            }
+            const tolerance = Math.max(rows, cols) * Number.EPSILON * scale;
+            const pivots = [];
+            let row = 0;
+            for (let col = 0; col < cols && row < rows; col++) {
+                let max = row;
+                for (let i = row + 1; i < rows; i++) {
+                    if (Math.abs(result[i][col]) > Math.abs(result[max][col]))
+                        max = i;
+                }
+                if (Math.abs(result[max][col]) <= tolerance) {
+                    for (let i = row; i < rows; i++)
+                        result[i][col] = 0;
+                    continue;
+                }
+                const temp = result[max];
+                result[max] = result[row];
+                result[row] = temp;
+                const pivot = result[row][col];
+                for (let j = 0; j < cols; j++)
+                    result[row][j] /= pivot;
+                result[row][col] = 1;
+                for (let i = 0; i < rows; i++) {
+                    if (i !== row) {
+                        const coeff = result[i][col];
+                        if (coeff !== 0) {
+                            for (let j = 0; j < cols; j++)
+                                result[i][j] -= coeff * result[row][j];
+                        }
+                        result[i][col] = 0;
+                    }
+                }
+                pivots.push(col);
+                row++;
+            }
+            for (let i = 0; i < rows; i++) {
+                for (let j = 0; j < cols; j++) {
+                    if (Math.abs(result[i][j]) <= tolerance)
+                        result[i][j] = 0;
+                }
+            }
+            return { result: result, pivots: pivots };
+        };
         matr_1.absolute = (matr) => {
             if (!Array.isArray(matr) || matr.length > 0 && !Array.isArray(matr[0]))
                 throw new Error(`Chalkboard.matr.absolute: Parameter "matr" must be a matrix.`);
@@ -6496,20 +7453,18 @@ var Chalkboard;
                 throw new Error(`Chalkboard.matr.addKronecker: Parameters "matr1" and "matr2" must be of type ChalkboardMatrix that are square.`);
             }
         };
-        matr_1.adjugate = (matr, row, col) => {
+        matr_1.adjugate = (matr) => {
             if (!Array.isArray(matr) || matr.length > 0 && !Array.isArray(matr[0]))
                 throw new Error(`Chalkboard.matr.adjugate: Parameter "matr" must be a matrix.`);
-            if (!Number.isInteger(row) || row < 0 || row >= matr.length)
-                throw new Error(`Chalkboard.matr.adjugate: Parameter "row" must be an integer within the matrix bounds.`);
-            if (!Number.isInteger(col) || col < 0 || col >= Chalkboard.matr.cols(matr))
-                throw new Error(`Chalkboard.matr.adjugate: Parameter "col" must be an integer within the matrix bounds.`);
-            return Chalkboard.matr.transpose(Chalkboard.matr.cofactor(matr, row, col));
+            if (!Chalkboard.matr.isSquare(matr))
+                throw new Error(`Chalkboard.matr.adjugate: Parameter "matr" must be a square matrix.`);
+            return Chalkboard.matr.transpose(Chalkboard.matr.cofactor(matr));
         };
         matr_1.Cholesky = (matr) => {
             if (!Chalkboard.matr.isSquare(matr))
                 throw new Error(`Chalkboard.matr.Cholesky: Parameter "matr" must be a square matrix.`);
             if (!Chalkboard.matr.isSymmetric(matr))
-                throw new Error(`Chalkboard.matr.Cholesky: Parameter "matr" must be symmetric.`);
+                throw new Error(`Chalkboard.matr.Cholesky: Parameter "matr" must be a symmetric matrix.`);
             const n = Chalkboard.matr.rows(matr);
             const L = Chalkboard.matr.fill(0, n);
             for (let i = 0; i < n; i++) {
@@ -6520,7 +7475,7 @@ var Chalkboard;
                     }
                     if (i === j) {
                         if (sum <= 0)
-                            throw new Error(`Chalkboard.matr.Cholesky: Matrix is not positive definite.`);
+                            throw new Error(`Chalkboard.matr.Cholesky: Parameter "matr" must be a positive definite matrix.`);
                         L[i][j] = Chalkboard.real.sqrt(sum);
                     }
                     else {
@@ -6530,24 +7485,36 @@ var Chalkboard;
             }
             return { L: L, U: Chalkboard.matr.transpose(L) };
         };
-        matr_1.cofactor = (matr, row, col) => {
+        matr_1.cofactor = (matr) => {
             if (!Array.isArray(matr) || matr.length > 0 && !Array.isArray(matr[0]))
                 throw new Error(`Chalkboard.matr.cofactor: Parameter "matr" must be a matrix.`);
-            if (!Number.isInteger(row) || row < 0 || row >= matr.length)
-                throw new Error(`Chalkboard.matr.cofactor: Parameter "row" must be an integer within the matrix bounds.`);
-            if (!Number.isInteger(col) || col < 0 || col >= Chalkboard.matr.cols(matr))
-                throw new Error(`Chalkboard.matr.cofactor: Parameter "col" must be an integer within the matrix bounds.`);
-            return matr.slice(0, row).concat(matr.slice(row + 1)).map((row) => row.slice(0, col).concat(row.slice(col + 1)));
+            if (!Chalkboard.matr.isSquare(matr))
+                throw new Error(`Chalkboard.matr.cofactor: Parameter "matr" must be a square matrix.`);
+            const n = Chalkboard.matr.rows(matr);
+            if (n === 1)
+                return Chalkboard.matr.init([1]);
+            const result = Chalkboard.matr.fill(0, n);
+            for (let i = 0; i < n; i++) {
+                for (let j = 0; j < n; j++) {
+                    const minor = Chalkboard.matr.det($minor(matr, i, j));
+                    const signed = (i + j) % 2 === 0 ? minor : -minor;
+                    result[i][j] = signed === 0 ? 0 : signed;
+                }
+            }
+            return result;
         };
         matr_1.cols = (matr) => {
             if (!Array.isArray(matr) || matr.length > 0 && !Array.isArray(matr[0]))
                 throw new Error(`Chalkboard.matr.cols: Parameter "matr" must be a matrix.`);
-            return matr[0].length;
+            return matr.length === 0 ? 0 : matr[0].length;
         };
         matr_1.colspace = (matr) => {
             if (!Array.isArray(matr) || matr.length > 0 && !Array.isArray(matr[0]))
                 throw new Error(`Chalkboard.matr.colspace: Parameter "matr" must be a matrix.`);
-            return Chalkboard.matr.transpose(Chalkboard.matr.rowspace(Chalkboard.matr.transpose(matr)));
+            const basis = Chalkboard.matr.rowspace(Chalkboard.matr.transpose(matr));
+            if (basis.length === 0)
+                return Chalkboard.matr.init();
+            return Chalkboard.matr.transpose(basis);
         };
         matr_1.concat = (matr1, matr2, axis = 0) => {
             if (axis === 0) {
@@ -6656,11 +7623,41 @@ var Chalkboard;
                 else if (Chalkboard.matr.rows(matr) === 4) {
                     return matr[0][0] * (matr[1][1] * (matr[2][2] * matr[3][3] - matr[2][3] * matr[3][2]) - matr[1][2] * (matr[2][1] * matr[3][3] - matr[2][3] * matr[3][1]) + matr[1][3] * (matr[2][1] * matr[3][2] - matr[2][2] * matr[3][1])) - matr[0][1] * (matr[1][0] * (matr[2][2] * matr[3][3] - matr[2][3] * matr[3][2]) - matr[1][2] * (matr[2][0] * matr[3][3] - matr[2][3] * matr[3][0]) + matr[1][3] * (matr[2][0] * matr[3][2] - matr[2][2] * matr[3][0])) + matr[0][2] * (matr[1][0] * (matr[2][1] * matr[3][3] - matr[2][3] * matr[3][1]) - matr[1][1] * (matr[2][0] * matr[3][3] - matr[2][3] * matr[3][0]) + matr[1][3] * (matr[2][0] * matr[3][1] - matr[2][1] * matr[3][0])) - matr[0][3] * (matr[1][0] * (matr[2][1] * matr[3][2] - matr[2][2] * matr[3][1]) - matr[1][1] * (matr[2][0] * matr[3][2] - matr[2][2] * matr[3][0]) + matr[1][2] * (matr[2][0] * matr[3][1] - matr[2][1] * matr[3][0]));
                 }
-                else {
+                else if (Chalkboard.matr.rows(matr) <= 8) {
                     let result = 0;
                     for (let i = 0; i < Chalkboard.matr.rows(matr); i++) {
-                        const cofactor = matr[0][i] * Chalkboard.matr.det(Chalkboard.matr.cofactor(matr, 0, i));
+                        const cofactor = matr[0][i] * Chalkboard.matr.det($minor(matr, 0, i));
                         result += i % 2 === 0 ? cofactor : -cofactor;
+                    }
+                    return result;
+                }
+                else {
+                    const n = Chalkboard.matr.rows(matr);
+                    const reduced = Chalkboard.matr.copy(matr);
+                    let result = 1;
+                    for (let j = 0; j < n; j++) {
+                        let max = j;
+                        for (let i = j + 1; i < n; i++) {
+                            if (Math.abs(reduced[i][j]) > Math.abs(reduced[max][j]))
+                                max = i;
+                        }
+                        if (reduced[max][j] === 0)
+                            return 0;
+                        if (max !== j) {
+                            const temp = reduced[max];
+                            reduced[max] = reduced[j];
+                            reduced[j] = temp;
+                            result = -result;
+                        }
+                        const pivot = reduced[j][j];
+                        result *= pivot;
+                        for (let i = j + 1; i < n; i++) {
+                            const coeff = reduced[i][j] / pivot;
+                            if (coeff !== 0) {
+                                for (let k = j + 1; k < n; k++)
+                                    reduced[i][k] -= coeff * reduced[j][k];
+                            }
+                        }
                     }
                     return result;
                 }
@@ -6702,6 +7699,8 @@ var Chalkboard;
             for (let i = 0; i < maxIterations; i++) {
                 const matrv = Chalkboard.matr.mul(matr, v);
                 const max = Chalkboard.stat.max(Chalkboard.matr.toArray(Chalkboard.matr.absolute(matrv)));
+                if (max === 0)
+                    break;
                 v = Chalkboard.stat.toMatrix(Chalkboard.matr.toArray(matrv).map((i) => i / max), Chalkboard.matr.rows(matr), 1);
             }
             const dot = function (v1, v2) {
@@ -6723,6 +7722,8 @@ var Chalkboard;
             for (let i = 0; i < maxIterations; i++) {
                 const matrv = Chalkboard.matr.mul(matr, v);
                 const max = Chalkboard.stat.max(Chalkboard.matr.toArray(Chalkboard.matr.absolute(matrv)));
+                if (max === 0)
+                    break;
                 v = Chalkboard.stat.toMatrix(Chalkboard.matr.toArray(matrv).map((i) => i / max), Chalkboard.matr.rows(matr), 1);
             }
             const result = Chalkboard.matr.toArray(v);
@@ -6808,40 +7809,7 @@ var Chalkboard;
         matr_1.Gaussian = (matr) => {
             if (!Array.isArray(matr) || matr.length > 0 && !Array.isArray(matr[0]))
                 throw new Error(`Chalkboard.matr.Gaussian: Parameter "matr" must be a matrix.`);
-            let lead = 0;
-            for (let row = 0; row < Chalkboard.matr.rows(matr); row++) {
-                if (lead >= Chalkboard.matr.cols(matr)) {
-                    break;
-                }
-                let i = row;
-                while (matr[i][lead] === 0) {
-                    i++;
-                    if (i === Chalkboard.matr.rows(matr)) {
-                        i = row;
-                        lead++;
-                        if (Chalkboard.matr.cols(matr) === lead) {
-                            return matr;
-                        }
-                    }
-                }
-                const temp = matr[i];
-                matr[i] = matr[row];
-                matr[row] = temp;
-                const scl = matr[row][lead];
-                for (let j = 0; j < Chalkboard.matr.cols(matr); j++) {
-                    matr[row][j] /= scl;
-                }
-                for (let i = 0; i < Chalkboard.matr.rows(matr); i++) {
-                    if (i !== row) {
-                        const coeff = matr[i][lead];
-                        for (let j = 0; j < Chalkboard.matr.cols(matr); j++) {
-                            matr[i][j] -= coeff * matr[row][j];
-                        }
-                    }
-                }
-                lead++;
-            }
-            return matr;
+            return $reduce(matr).result;
         };
         matr_1.Hilbert = (size) => {
             if (!Number.isInteger(size) || size < 1)
@@ -6923,19 +7891,18 @@ var Chalkboard;
                         augmented[i][Chalkboard.matr.cols(matr) + i] = 1;
                     }
                     for (let row = 0; row < Chalkboard.matr.rows(matr); row++) {
-                        let diagonal = augmented[row][row];
-                        if (diagonal === 0) {
-                            let max = row;
-                            for (let i = row + 1; i < Chalkboard.matr.rows(matr); i++) {
-                                if (Math.abs(augmented[i][row]) > Math.abs(augmented[max][row])) {
-                                    max = i;
-                                }
+                        let max = row;
+                        for (let i = row + 1; i < Chalkboard.matr.rows(matr); i++) {
+                            if (Math.abs(augmented[i][row]) > Math.abs(augmented[max][row])) {
+                                max = i;
                             }
+                        }
+                        if (max !== row) {
                             const temp = augmented[row];
                             augmented[row] = augmented[max];
                             augmented[max] = temp;
-                            diagonal = augmented[row][row];
                         }
+                        const diagonal = augmented[row][row];
                         for (let col = 0; col < 2 * Chalkboard.matr.cols(matr); col++) {
                             augmented[row][col] /= diagonal;
                         }
@@ -6955,7 +7922,7 @@ var Chalkboard;
                 }
             }
             else {
-                throw new Error(`Chalkboard.matr.invert: Parameter "matr" must be of type ChalkboardMatrix that is square and has a non-zero determinant.`);
+                throw new Error(`Chalkboard.matr.invert: Parameter "matr" must be of type ChalkboardMatrix that is square and invertible.`);
             }
         };
         matr_1.isApproxEqual = (matr1, matr2, precision = 0.000001) => {
@@ -7059,7 +8026,7 @@ var Chalkboard;
         matr_1.isInvertible = (matr) => {
             if (!Array.isArray(matr) || matr.length > 0 && !Array.isArray(matr[0]))
                 throw new Error(`Chalkboard.matr.isInvertible: Parameter "matr" must be a matrix.`);
-            return Chalkboard.matr.isSquare(matr) && Chalkboard.matr.det(matr) !== 0;
+            return Chalkboard.matr.isSquare(matr) && $reduce(matr).pivots.length === Chalkboard.matr.rows(matr);
         };
         matr_1.isLowerTriangular = (matr) => {
             if (!Array.isArray(matr) || matr.length > 0 && !Array.isArray(matr[0]))
@@ -7261,7 +8228,16 @@ var Chalkboard;
         };
         matr_1.LUdecomp = (matr) => {
             if (Chalkboard.matr.isSquare(matr)) {
-                const L = Chalkboard.matr.identity(Chalkboard.matr.rows(matr)), U = Chalkboard.matr.fill(0, Chalkboard.matr.rows(matr));
+                const n = Chalkboard.matr.rows(matr);
+                const L = Chalkboard.matr.identity(n), U = Chalkboard.matr.fill(0, n);
+                let scale = 0;
+                for (let i = 0; i < n; i++) {
+                    for (let j = 0; j < n; j++) {
+                        if (Math.abs(matr[i][j]) > scale)
+                            scale = Math.abs(matr[i][j]);
+                    }
+                }
+                const tolerance = n * Number.EPSILON * scale;
                 for (let j = 0; j < Chalkboard.matr.cols(matr); j++) {
                     for (let i = 0; i <= j; i++) {
                         let sum = 0;
@@ -7270,6 +8246,8 @@ var Chalkboard;
                         }
                         U[i][j] = matr[i][j] - sum;
                     }
+                    if (j < n - 1 && Math.abs(U[j][j]) <= tolerance)
+                        throw new Error(`Chalkboard.matr.LUdecomp: Parameter "matr" must have nonzero leading pivots because the decomposition does not exchange rows.`);
                     for (let i = j + 1; i < Chalkboard.matr.rows(matr); i++) {
                         let sum = 0;
                         for (let k = 0; k < j; k++) {
@@ -7454,7 +8432,7 @@ var Chalkboard;
                 for (let i = 0; i < Chalkboard.matr.rows(matr); i++) {
                     let rowResult = 0;
                     for (let j = 0; j < Chalkboard.matr.cols(matr); j++) {
-                        rowResult += Chalkboard.real.pow(matr[i][j], p);
+                        rowResult += Chalkboard.real.pow(Math.abs(matr[i][j]), p);
                     }
                     result += Chalkboard.real.pow(rowResult, q / p);
                 }
@@ -7468,25 +8446,8 @@ var Chalkboard;
                 throw new Error(`Chalkboard.matr.normalize: Parameter "p" must be greater than 0.`);
             if (!Number.isFinite(q) || q <= 0)
                 throw new Error(`Chalkboard.matr.normalize: Parameter "q" must be greater than 0.`);
-            if (Chalkboard.matr.isSizeOf(matr, 2)) {
-                return Chalkboard.matr.init([matr[0][0] / Chalkboard.matr.norm(matr, p, q), matr[0][1] / Chalkboard.matr.norm(matr, p, q)], [matr[1][0] / Chalkboard.matr.norm(matr, p, q), matr[1][1] / Chalkboard.matr.norm(matr, p, q)]);
-            }
-            else if (Chalkboard.matr.isSizeOf(matr, 3)) {
-                return Chalkboard.matr.init([matr[0][0] / Chalkboard.matr.norm(matr, p, q), matr[0][1] / Chalkboard.matr.norm(matr, p, q), matr[0][2] / Chalkboard.matr.norm(matr, p, q)], [matr[1][0] / Chalkboard.matr.norm(matr, p, q), matr[1][1] / Chalkboard.matr.norm(matr, p, q), matr[1][2] / Chalkboard.matr.norm(matr, p, q)], [matr[2][0] / Chalkboard.matr.norm(matr, p, q), matr[2][1] / Chalkboard.matr.norm(matr, p, q), matr[2][2] / Chalkboard.matr.norm(matr, p, q)]);
-            }
-            else if (Chalkboard.matr.isSizeOf(matr, 4)) {
-                return Chalkboard.matr.init([matr[0][0] / Chalkboard.matr.norm(matr, p, q), matr[0][1] / Chalkboard.matr.norm(matr, p, q), matr[0][2] / Chalkboard.matr.norm(matr, p, q), matr[0][3] / Chalkboard.matr.norm(matr, p, q)], [matr[1][0] / Chalkboard.matr.norm(matr, p, q), matr[1][1] / Chalkboard.matr.norm(matr, p, q), matr[1][2] / Chalkboard.matr.norm(matr, p, q), matr[1][3] / Chalkboard.matr.norm(matr, p, q)], [matr[2][0] / Chalkboard.matr.norm(matr, p, q), matr[2][1] / Chalkboard.matr.norm(matr, p, q), matr[2][2] / Chalkboard.matr.norm(matr, p, q), matr[2][3] / Chalkboard.matr.norm(matr, p, q)], [matr[3][0] / Chalkboard.matr.norm(matr, p, q), matr[3][1] / Chalkboard.matr.norm(matr, p, q), matr[3][2] / Chalkboard.matr.norm(matr, p, q), matr[3][3] / Chalkboard.matr.norm(matr, p, q)]);
-            }
-            else {
-                const result = Chalkboard.matr.init();
-                for (let i = 0; i < Chalkboard.matr.rows(matr); i++) {
-                    result[i] = [];
-                    for (let j = 0; j < Chalkboard.matr.cols(matr); j++) {
-                        result[i][j] = matr[i][j] / Chalkboard.matr.norm(matr, p, q);
-                    }
-                }
-                return result;
-            }
+            const norm = Chalkboard.matr.norm(matr, p, q);
+            return matr.map((row) => row.map((x) => x / norm));
         };
         matr_1.normsq = (matr, p = 2, q = 2) => {
             if (!Array.isArray(matr) || matr.length > 0 && !Array.isArray(matr[0]))
@@ -7509,7 +8470,7 @@ var Chalkboard;
                 for (let i = 0; i < Chalkboard.matr.rows(matr); i++) {
                     let rowResult = 0;
                     for (let j = 0; j < Chalkboard.matr.cols(matr); j++) {
-                        rowResult += Chalkboard.real.pow(matr[i][j], p);
+                        rowResult += Chalkboard.real.pow(Math.abs(matr[i][j]), p);
                     }
                     result += Chalkboard.real.pow(rowResult, q / p);
                 }
@@ -7519,9 +8480,25 @@ var Chalkboard;
         matr_1.nullspace = (matr) => {
             if (!Array.isArray(matr) || matr.length > 0 && !Array.isArray(matr[0]))
                 throw new Error(`Chalkboard.matr.nullspace: Parameter "matr" must be a matrix.`);
-            const augmented = matr.map((row) => row.slice().concat(Array(Chalkboard.matr.rows(matr)).fill(0)));
-            const rowEchelonForm = Chalkboard.matr.Gaussian(augmented);
-            return rowEchelonForm.filter((row) => row.slice(0, Chalkboard.matr.rows(matr)).every((element) => element === 0)).map((row) => row.slice(Chalkboard.matr.rows(matr)));
+            const reduced = $reduce(matr);
+            const cols = Chalkboard.matr.cols(matr);
+            const free = [];
+            for (let j = 0; j < cols; j++) {
+                if (reduced.pivots.indexOf(j) === -1)
+                    free.push(j);
+            }
+            if (free.length === 0)
+                return Chalkboard.matr.init();
+            const basis = Chalkboard.matr.fill(0, cols, free.length);
+            for (let k = 0; k < free.length; k++) {
+                const f = free[k];
+                basis[f][k] = 1;
+                for (let r = 0; r < reduced.pivots.length; r++) {
+                    const entry = reduced.result[r][f];
+                    basis[reduced.pivots[r]][k] = entry === 0 ? 0 : -entry;
+                }
+            }
+            return basis;
         };
         matr_1.perm = (matr) => {
             if (Chalkboard.matr.isSquare(matr)) {
@@ -7540,8 +8517,7 @@ var Chalkboard;
                 else {
                     let result = 0;
                     for (let i = 0; i < Chalkboard.matr.rows(matr); i++) {
-                        const cofactor = matr[0][i] * Chalkboard.matr.perm(Chalkboard.matr.cofactor(matr, 0, i));
-                        result += Math.abs(cofactor);
+                        result += matr[0][i] * Chalkboard.matr.perm($minor(matr, 0, i));
                     }
                     return result;
                 }
@@ -7558,9 +8534,15 @@ var Chalkboard;
                     return Chalkboard.matr.identity(Chalkboard.matr.rows(matr));
                 }
                 else {
-                    let result = matr;
-                    for (let i = 1; i < num; i++) {
-                        result = Chalkboard.matr.mul(matr, result);
+                    let result = Chalkboard.matr.identity(Chalkboard.matr.rows(matr));
+                    let base = Chalkboard.matr.copy(matr);
+                    let exponent = num;
+                    while (exponent > 0) {
+                        if (exponent % 2 === 1)
+                            result = Chalkboard.matr.mul(result, base);
+                        exponent = Math.floor(exponent / 2);
+                        if (exponent > 0)
+                            base = Chalkboard.matr.mul(base, base);
                     }
                     return result;
                 }
@@ -7623,46 +8605,70 @@ var Chalkboard;
         matr_1.QRdecomp = (matr) => {
             if (!Array.isArray(matr) || matr.length > 0 && !Array.isArray(matr[0]))
                 throw new Error(`Chalkboard.matr.QRdecomp: Parameter "matr" must be a matrix.`);
-            const Q = Chalkboard.matr.identity(Chalkboard.matr.rows(matr)), R = Chalkboard.matr.copy(matr);
-            for (let j = 0; j < Math.min(Chalkboard.matr.rows(matr), Chalkboard.matr.cols(matr)) - (Chalkboard.matr.rows(matr) > Chalkboard.matr.cols(matr) ? 0 : 1); j++) {
+            const rows = Chalkboard.matr.rows(matr), cols = Chalkboard.matr.cols(matr);
+            const Q = Chalkboard.matr.identity(rows), R = Chalkboard.matr.copy(matr);
+            for (let j = 0; j < Math.min(rows - 1, cols); j++) {
+                let reduced = true;
+                for (let i = j + 1; i < rows; i++) {
+                    if (R[i][j] !== 0) {
+                        reduced = false;
+                        break;
+                    }
+                }
+                if (reduced)
+                    continue;
+                let scale = 0;
+                for (let i = j; i < rows; i++) {
+                    if (Math.abs(R[i][j]) > scale)
+                        scale = Math.abs(R[i][j]);
+                }
+                const v = [];
+                for (let i = j; i < rows; i++) {
+                    v.push(R[i][j] / scale);
+                }
                 let norm = 0;
-                for (let i = j; i < Chalkboard.matr.rows(matr); i++) {
-                    norm += R[i][j] * R[i][j];
+                for (let i = 0; i < v.length; i++) {
+                    norm += v[i] * v[i];
                 }
                 norm = Chalkboard.real.sqrt(norm);
-                const v = [];
-                v[0] = norm - R[j][j];
-                let normalizer = v[0] * v[0];
-                for (let i = 1; i < Chalkboard.matr.rows(matr) - j; i++) {
-                    v[i] = -R[i + j][j];
-                    normalizer += v[i] * v[i];
-                }
-                normalizer = 1 / Chalkboard.real.sqrt(normalizer);
+                const alpha = v[0] > 0 ? -norm : norm;
+                v[0] -= alpha;
+                let vv = 0;
                 for (let i = 0; i < v.length; i++) {
-                    v[i] *= normalizer;
+                    vv += v[i] * v[i];
                 }
-                R[j][j] = norm;
-                for (let i = j + 1; i < Chalkboard.matr.rows(R); i++) {
-                    R[i][j] = 0;
-                }
-                for (let k = j + 1; k < Chalkboard.matr.cols(R); k++) {
+                for (let k = j + 1; k < cols; k++) {
                     let dot = 0;
                     for (let i = 0; i < v.length; i++) {
                         dot += v[i] * R[i + j][k];
                     }
-                    dot *= 2;
+                    const f = 2 * dot / vv;
                     for (let i = 0; i < v.length; i++) {
-                        R[i + j][k] -= dot * v[i];
+                        R[i + j][k] -= f * v[i];
                     }
                 }
-                for (let k = 0; k < Chalkboard.matr.cols(Q); k++) {
+                for (let k = 0; k < rows; k++) {
                     let dot = 0;
                     for (let i = 0; i < v.length; i++) {
                         dot += v[i] * Q[k][i + j];
                     }
-                    dot *= 2;
+                    const f = 2 * dot / vv;
                     for (let i = 0; i < v.length; i++) {
-                        Q[k][i + j] -= dot * v[i];
+                        Q[k][i + j] -= f * v[i];
+                    }
+                }
+                R[j][j] = alpha * scale;
+                for (let i = j + 1; i < rows; i++) {
+                    R[i][j] = 0;
+                }
+            }
+            for (let j = 0; j < Math.min(rows, cols); j++) {
+                if (R[j][j] < 0) {
+                    for (let k = 0; k < cols; k++) {
+                        R[j][k] = 0 - R[j][k];
+                    }
+                    for (let k = 0; k < rows; k++) {
+                        Q[k][j] = 0 - Q[k][j];
                     }
                 }
             }
@@ -7700,7 +8706,7 @@ var Chalkboard;
         matr_1.rank = (matr) => {
             if (!Array.isArray(matr) || matr.length > 0 && !Array.isArray(matr[0]))
                 throw new Error(`Chalkboard.matr.rank: Parameter "matr" must be a matrix.`);
-            return Chalkboard.matr.Gaussian(matr).filter((row) => row.some((element) => element !== 0)).length;
+            return $reduce(matr).pivots.length;
         };
         matr_1.reciprocate = (matr) => {
             if (!Array.isArray(matr) || matr.length > 0 && !Array.isArray(matr[0]))
@@ -7789,7 +8795,8 @@ var Chalkboard;
         matr_1.rowspace = (matr) => {
             if (!Array.isArray(matr) || matr.length > 0 && !Array.isArray(matr[0]))
                 throw new Error(`Chalkboard.matr.rowspace: Parameter "matr" must be a matrix.`);
-            return Chalkboard.matr.Gaussian(matr).filter((row) => row.some((element) => element !== 0));
+            const reduced = $reduce(matr);
+            return reduced.result.slice(0, reduced.pivots.length);
         };
         matr_1.scaler = (vect) => {
             vect = $(vect, "Chalkboard.matr.scaler");
@@ -7843,19 +8850,19 @@ var Chalkboard;
         matr_1.solve = (matrA, matrB) => {
             if (Chalkboard.matr.isSquare(matrA)) {
                 if (Chalkboard.matr.rows(matrA) === Chalkboard.matr.rows(matrB)) {
-                    if (Chalkboard.matr.det(matrA) !== 0) {
+                    if (Chalkboard.matr.isInvertible(matrA)) {
                         return Chalkboard.matr.mul(Chalkboard.matr.invert(matrA), matrB);
                     }
                     else {
-                        throw new Error(`Chalkboard.matr.solve: Parameter "matrA" must be of type ChalkboardMatrix that has a non-zero determinant.`);
+                        throw new Error(`Chalkboard.matr.solve: Parameter "matrA" must be an invertible matrix.`);
                     }
                 }
                 else {
-                    throw new Error(`Chalkboard.matr.solve: Parameters "matrA" and "matrB" must be of type ChalkboardMatrix with equivalent numbers of rows.`);
+                    throw new Error(`Chalkboard.matr.solve: Parameters "matrA" and "matrB" must be a matrix with equivalent numbers of rows.`);
                 }
             }
             else {
-                throw new Error(`Chalkboard.matr.solve: Parameter "matrA" must be of type ChalkboardMatrix that is square.`);
+                throw new Error(`Chalkboard.matr.solve: Parameter "matrA" must be a square matrix.`);
             }
         };
         matr_1.sub = (matr1, matr2) => {
@@ -8966,7 +9973,7 @@ var Chalkboard;
                 throw new Error(`Chalkboard.plot.getContext: Cannot initialize canvas context. Make sure an HTML <canvas> element exists in the webpage before using Chalkboard.plot functions.`);
             }
         };
-        const $ = (config, defaults) => {
+        const $ = (config, defaults, palette) => {
             const ctx = (config?.context ?? defaults?.context ?? getContext());
             const configMap = (config ?? {});
             const defaultsMap = { x: ctx.canvas.width / 2, y: ctx.canvas.height / 2, size: 1, strokeStyle: "black", lineWidth: 2, context: ctx, ...(defaults ?? {}) };
@@ -8978,34 +9985,256 @@ var Chalkboard;
             merged.x = (merged.x ?? ctx.canvas.width / 2);
             merged.y = (merged.y ?? ctx.canvas.height / 2);
             merged.size = (merged.size ?? 1) / 100;
+            if (palette !== undefined && $active !== null) {
+                const styles = palette.styles ?? ["stroke"];
+                const missing = styles.filter((style) => configMap[style === "stroke" ? "strokeStyle" : "fillStyle"] === null || configMap[style === "stroke" ? "strokeStyle" : "fillStyle"] === undefined);
+                if (missing.length > 0) {
+                    const slot = $slot(palette.name, palette.keys, palette.parts ?? 1);
+                    if (slot !== null) {
+                        const k = slot + (palette.part ?? 0);
+                        for (const style of missing) {
+                            if (style === "stroke")
+                                merged.strokeStyle = Chalkboard.plot.colorpalette($active, k);
+                            else
+                                merged.fillStyle = Chalkboard.plot.colorpalette($active, k, palette.fillAlpha ?? 1);
+                        }
+                        merged.paletteSlot = slot;
+                    }
+                }
+            }
             return merged;
+        };
+        const $path = (context, points, values, colormap, colorrange, caller) => {
+            if (colormap === undefined || values === null) {
+                context.beginPath();
+                for (let k = 0; k < points.length; k++) {
+                    if (points[k][2])
+                        context.moveTo(points[k][0], points[k][1]);
+                    else
+                        context.lineTo(points[k][0], points[k][1]);
+                }
+                context.stroke();
+                return;
+            }
+            const color = $gradient(values, colormap, colorrange, caller);
+            context.lineCap = "round";
+            for (let k = 1; k < points.length; k++) {
+                if (points[k][2])
+                    continue;
+                const value = (values[k - 1] + values[k]) / 2;
+                if (!Number.isFinite(value))
+                    continue;
+                context.strokeStyle = color(value);
+                context.beginPath();
+                context.moveTo(points[k - 1][0], points[k - 1][1]);
+                context.lineTo(points[k][0], points[k][1]);
+                context.stroke();
+            }
+        };
+        const $colors = {
+            colormaps: {
+                viridis: [
+                    "#440154", "#46085c", "#471063", "#481769", "#481d6f", "#482475", "#472a7a", "#46307e", "#453781", "#433d84", "#414287", "#3f4889", "#3d4e8a",
+                    "#3a538b", "#38598c", "#355e8d", "#33638d", "#31688e", "#2e6d8e", "#2c718e", "#2a768e", "#297b8e", "#27808e", "#25848e", "#23898e", "#218e8d",
+                    "#20928c", "#1f978b", "#1e9c89", "#1fa188", "#21a585", "#24aa83", "#28ae80", "#2eb37c", "#35b779", "#3dbc74", "#46c06f", "#50c46a", "#5ac864",
+                    "#65cb5e", "#70cf57", "#7cd250", "#89d548", "#95d840", "#a2da37", "#b0dd2f", "#bddf26", "#cae11f", "#d8e219", "#e5e419", "#f1e51d", "#fde725"
+                ],
+                plasma: [
+                    "#0d0887", "#1b068d", "#260591", "#2f0596", "#38049a", "#41049d", "#4903a0", "#5102a3", "#5901a5", "#6100a7", "#6900a8", "#7100a8", "#7801a8",
+                    "#8004a8", "#8707a6", "#8e0ca4", "#9511a1", "#9c179e", "#a21d9a", "#a82296", "#ae2892", "#b42e8d", "#ba3388", "#bf3984", "#c43e7f", "#c9447a",
+                    "#cd4a76", "#d24f71", "#d6556d", "#da5b69", "#de6164", "#e26660", "#e66c5c", "#e97257", "#ed7953", "#f07f4f", "#f3854b", "#f58c46", "#f79342",
+                    "#f99a3e", "#fba139", "#fca835", "#fdaf31", "#feb72d", "#febe2a", "#fdc627", "#fcce25", "#fbd724", "#f8df25", "#f6e826", "#f3f027", "#f0f921"
+                ],
+                inferno: [
+                    "#000004", "#02020c", "#050417", "#0a0722", "#10092d", "#160b39", "#1e0c45", "#260c51", "#2f0a5b", "#380962", "#400a67", "#490b6a", "#510e6c",
+                    "#59106e", "#61136e", "#69166e", "#71196e", "#781c6d", "#801f6c", "#88226a", "#902568", "#982766", "#a02a63", "#a82e5f", "#b0315b", "#b73557",
+                    "#bf3952", "#c63d4d", "#cc4248", "#d34743", "#d94d3d", "#df5337", "#e45a31", "#e9612b", "#ed6925", "#f1711f", "#f47918", "#f78212", "#f98b0b",
+                    "#fa9407", "#fb9d07", "#fca60c", "#fcb014", "#fbba1f", "#fac42a", "#f8cd37", "#f6d746", "#f4e156", "#f2ea69", "#f2f27d", "#f5f992", "#fcffa4"
+                ],
+                magma: [
+                    "#000004", "#02020b", "#050416", "#090720", "#0e0b2b", "#140e36", "#1a1042", "#21114e", "#29115a", "#311165", "#390f6e", "#420f75", "#4a1079",
+                    "#52137c", "#5a167e", "#621980", "#6a1c81", "#721f81", "#792282", "#812581", "#892881", "#912b81", "#992d80", "#a1307e", "#aa337d", "#b2357b",
+                    "#ba3878", "#c23b75", "#ca3e72", "#d2426f", "#d9466b", "#e04c67", "#e75263", "#ec5860", "#f1605d", "#f4695c", "#f7725c", "#f97b5d", "#fb8560",
+                    "#fc8e64", "#fd9869", "#fea16e", "#feaa74", "#feb47b", "#febd82", "#fec68a", "#fecf92", "#fed89a", "#fde2a3", "#fdebac", "#fcf4b6", "#fcfdbf"
+                ],
+                cividis: [
+                    "#00224e", "#002656", "#002a5f", "#002d68", "#003070", "#083370", "#163770", "#203a6f", "#273e6e", "#2e416d", "#34456c", "#3a486c", "#3f4c6c",
+                    "#444f6c", "#49536c", "#4e566c", "#535a6d", "#575d6d", "#5c616e", "#60646f", "#656870", "#696b71", "#6d6f72", "#727274", "#767676", "#7a7a78",
+                    "#7e7d78", "#838179", "#888578", "#8d8878", "#928c78", "#969077", "#9b9476", "#a09875", "#a59c74", "#aaa073", "#afa471", "#b5a86f", "#baac6d",
+                    "#bfb06b", "#c4b468", "#c9b965", "#cfbd62", "#d4c15f", "#dac65b", "#dfca57", "#e5cf52", "#ead34c", "#f0d846", "#f6dd3f", "#fce236", "#fee838"
+                ],
+                turbo: [
+                    "#30123b", "#36215f", "#3b2f80", "#3f3e9c", "#424bb5", "#4559cb", "#4666dd", "#4773eb", "#4680f6", "#458cfd", "#4099ff", "#38a5fb", "#2fb2f4",
+                    "#27bee9", "#1fc9dd", "#1ad4d0", "#18ddc2", "#1ae4b6", "#22ebaa", "#2ff19b", "#3ff68a", "#52fa7a", "#65fd69", "#79fe59", "#8bff4b", "#9cfe40",
+                    "#a9fb39", "#b7f735", "#c3f134", "#d0ea34", "#dbe236", "#e5d938", "#eecf3a", "#f5c53a", "#faba39", "#fdae35", "#fea130", "#fe932a", "#fc8423",
+                    "#f9751d", "#f46617", "#ef5811", "#e84b0c", "#e14109", "#d83706", "#ce2d04", "#c32503", "#b71d02", "#a91601", "#9b0f01", "#8b0902", "#7a0403"
+                ],
+                coolwarm: [
+                    "#3b4cc0", "#4055c8", "#465ecf", "#4c66d6", "#536edd", "#5977e3", "#5f7fe8", "#6687ed", "#6c8ff1", "#7396f5", "#7a9df8", "#81a4fb", "#88abfd",
+                    "#8fb1fe", "#96b7ff", "#9dbdff", "#a3c2fe", "#aac7fd", "#b1cbfc", "#b7cff9", "#bed2f6", "#c4d5f3", "#cad8ef", "#cfdaea", "#d5dbe5", "#dadce0",
+                    "#dfdbd9", "#e4d9d2", "#e9d5cb", "#edd2c3", "#f0cdbb", "#f2c9b4", "#f5c4ac", "#f6bea4", "#f7b89c", "#f7b194", "#f7aa8c", "#f6a385", "#f59c7d",
+                    "#f39475", "#f08b6e", "#ed8366", "#e97a5f", "#e57058", "#e16751", "#dc5d4a", "#d65244", "#d0473d", "#ca3b37", "#c32e31", "#bb1b2c", "#b40426"
+                ],
+                twilight: [
+                    "#e2d9e2", "#dcd9df", "#d2d5db", "#c5cfd5", "#b6c8cf", "#a7c0cb", "#99b8c8", "#8cafc5", "#80a5c3", "#779dc2", "#6e92c0", "#6888be", "#647dbc",
+                    "#6172ba", "#6067b6", "#5f5bb2", "#5e4fac", "#5e43a5", "#5c389d", "#5a2b90", "#562182", "#4f1972", "#471461", "#3f1251", "#371144", "#32123a",
+                    "#331237", "#3a113a", "#43123e", "#4f1444", "#5c1749", "#691a4d", "#761f4f", "#832550", "#8e2c50", "#983550", "#a03e50", "#a94950", "#b15452",
+                    "#b75f55", "#bc6b59", "#c1775f", "#c58468", "#c89073", "#ca9c80", "#cda88f", "#d1b4a0", "#d5bfb1", "#d9c9c2", "#ddd1d1", "#e0d7db", "#e2d9e2"
+                ],
+                grayscale: ["#000000", "#ffffff"],
+                hsv: ["#ff0000", "#ffff00", "#00ff00", "#00ffff", "#0000ff", "#ff00ff", "#ff0000"]
+            },
+            colorpalettes: {
+                tab10: ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf"],
+                chartjs: ["#36a2eb", "#ff6384", "#ff9f40", "#ffcd56", "#4bc0c0", "#9966ff", "#c9cbcf"],
+                okabeito: ["#000000", "#e69f00", "#56b4e9", "#009e73", "#f0e442", "#0072b2", "#d55e00", "#cc79a7"]
+            }
+        };
+        const $rgb = (color, caller) => {
+            if (typeof color === "string") {
+                const hex = /^#([0-9a-fA-F]{6})$/.exec(color);
+                if (hex) {
+                    const n = parseInt(hex[1], 16);
+                    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+                }
+                const fn = /^rgb\((\d{1,3}), *(\d{1,3}), *(\d{1,3})\)$/.exec(color) ?? /^rgba\((\d{1,3}), *(\d{1,3}), *(\d{1,3}), *(?:\d+(?:\.\d*)?|\.\d+)\)$/.exec(color);
+                if (fn) {
+                    const rgb = [Number(fn[1]), Number(fn[2]), Number(fn[3])];
+                    if (rgb[0] <= 255 && rgb[1] <= 255 && rgb[2] <= 255)
+                        return rgb;
+                }
+            }
+            throw new Error(`${caller}: Colors must be strings of the form "#rrggbb" or "rgb(r, g, b)".`);
+        };
+        const $stops = (map, caller, name) => {
+            if (typeof map === "string" && Object.prototype.hasOwnProperty.call($colors.colormaps, map))
+                return $colors.colormaps[map].map((color) => $rgb(color, caller));
+            if (Array.isArray(map) && map.length >= 2)
+                return map.map((color) => $rgb(color, caller));
+            throw new Error(`${caller}: ${name} must be "viridis", "plasma", "inferno", "magma", "cividis", "turbo", "coolwarm", "twilight", "grayscale", "hsv", or an array of at least two colors.`);
+        };
+        const $swatches = (palette, caller, name) => {
+            if (typeof palette === "string" && Object.prototype.hasOwnProperty.call($colors.colorpalettes, palette))
+                return $colors.colorpalettes[palette].map((color) => $rgb(color, caller));
+            if (Array.isArray(palette) && palette.length >= 1)
+                return palette.map((color) => $rgb(color, caller));
+            throw new Error(`${caller}: ${name} must be "tab10", "chartjs", "okabeito", or an array of at least one color.`);
+        };
+        const $interpolate = (stops, value, range) => {
+            const n = stops.length;
+            let s = range[0] === range[1] ? 0 : (value - range[0]) / (range[1] - range[0]);
+            s = Math.min(1, Math.max(0, s));
+            const p = s * (n - 1), i = Math.min(Math.floor(p), n - 2), f = p - i;
+            return [
+                Math.round(stops[i][0] + f * (stops[i + 1][0] - stops[i][0])),
+                Math.round(stops[i][1] + f * (stops[i + 1][1] - stops[i][1])),
+                Math.round(stops[i][2] + f * (stops[i + 1][2] - stops[i][2]))
+            ];
+        };
+        const $format = (rgb, alpha) => alpha === 1 ? `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})` : `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
+        const $range = (colorrange, caller) => {
+            if (colorrange === undefined)
+                return undefined;
+            if (!Array.isArray(colorrange) || colorrange.length !== 2 || !Number.isFinite(colorrange[0]) || !Number.isFinite(colorrange[1]))
+                throw new Error(`${caller}: Property "config.colorrange" must be an array of two finite numbers.`);
+            return [colorrange[0], colorrange[1]];
+        };
+        const $gradient = (values, colormap, colorrange, caller) => {
+            const stops = $stops(colormap, caller, 'Property "config.colormap"');
+            let range = colorrange;
+            if (range === undefined) {
+                let lo = Infinity, hi = -Infinity;
+                for (let k = 0; k < values.length; k++) {
+                    if (!Number.isFinite(values[k]))
+                        continue;
+                    lo = Math.min(lo, values[k]);
+                    hi = Math.max(hi, values[k]);
+                }
+                range = lo <= hi ? [lo, hi] : [0, 1];
+            }
+            const bounds = range;
+            return (value) => $format($interpolate(stops, value, bounds), 1);
+        };
+        const $colorby = (config, fallback, caller) => {
+            const by = config.colorby ?? fallback;
+            if (by !== "x" && by !== "y" && by !== "t" && by !== "magnitude" && typeof by !== "function")
+                throw new Error(`${caller}: Property "config.colorby" must be "x", "y", "t", "magnitude", or a function.`);
+            $range(config.colorrange, caller);
+            if (config.colormap === undefined || config.colormap === null)
+                return null;
+            $stops(config.colormap, caller, 'Property "config.colormap"');
+            if (by === "x")
+                return (x) => x;
+            if (by === "y")
+                return (x, y) => y;
+            if (by === "t")
+                return (x, y, t) => t;
+            if (by === "magnitude")
+                return (x, y, t, magnitude) => magnitude ?? Math.hypot(x, y);
+            const f = by;
+            return (x, y) => f(x, y);
+        };
+        let $active = null;
+        let $bound = new WeakMap();
+        let $assigned = new Map();
+        let $next = 0;
+        const $slot = (name, keys, parts) => {
+            for (let k = 0; k < keys.length; k++) {
+                const key = keys[k];
+                if (key === null || (typeof key !== "object" && typeof key !== "function"))
+                    return null;
+            }
+            for (let k = 0; k < keys.length; k++) {
+                if ($bound.has(keys[k]))
+                    return $bound.get(keys[k]);
+            }
+            let map = $assigned.get(name);
+            if (map === undefined) {
+                map = new WeakMap();
+                $assigned.set(name, map);
+            }
+            for (let k = 0; k < keys.length - 1; k++) {
+                let inner = map.get(keys[k]);
+                if (inner === undefined) {
+                    inner = new WeakMap();
+                    map.set(keys[k], inner);
+                }
+                map = inner;
+            }
+            const last = keys[keys.length - 1];
+            if (map.has(last))
+                return map.get(last);
+            const slot = $next;
+            map.set(last, slot);
+            $next += parts;
+            return slot;
         };
         plot.autocorrelation = (func, config) => {
             if (func === null || typeof func !== "object" || (typeof func.rule !== "function" && !Array.isArray(func.rule)) || typeof func.field !== "string" || typeof func.type !== "string")
                 throw new Error(`Chalkboard.plot.autocorrelation: Parameter "func" must be a mathematical function object.`);
             if (config === null || typeof config !== "object")
                 throw new Error(`Chalkboard.plot.autocorrelation: Parameter "config" must be an object.`);
-            const _config = $(config, { domain: [-10, 10], res: 25 });
+            const _config = $(config, { domain: [-10, 10], res: 25 }, config.colormap === undefined ? { name: "autocorrelation", keys: [func] } : undefined);
+            const by = $colorby(_config, "y", "Chalkboard.plot.autocorrelation");
+            const values = [];
             const data = [];
             _config.context.save();
             _config.context.translate(_config.x, _config.y);
             _config.context.lineWidth = _config.lineWidth;
             _config.context.strokeStyle = _config.strokeStyle;
-            _config.context.beginPath();
+            const points = [];
             const discontinuityThreshold = (_config.context.canvas.height / _config.size) * 1.5;
             let previousY = null;
             for (let i = _config.domain[0] / _config.size; i <= _config.domain[1] / _config.size; i += _config.res) {
-                const currentY = -Chalkboard.calc.autocorrelation(func, i * _config.size) / _config.size;
-                if (previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold) {
-                    _config.context.moveTo(i, currentY);
-                }
-                else {
-                    _config.context.lineTo(i, currentY);
-                }
+                const value = Chalkboard.calc.autocorrelation(func, i * _config.size);
+                const currentY = -value / _config.size;
+                points.push([i, currentY, previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold]);
+                if (by)
+                    values.push(by(i * _config.size, value, i * _config.size));
                 previousY = currentY;
                 data.push([i, Chalkboard.calc.autocorrelation(func, i)]);
             }
-            _config.context.stroke();
+            $path(_config.context, points, by ? values : null, _config.colormap, _config.colorrange, "Chalkboard.plot.autocorrelation");
             _config.context.restore();
             return data;
         };
@@ -9016,7 +10245,7 @@ var Chalkboard;
                 throw new Error(`Chalkboard.plot.barplot: Parameter "bins" must be an array of finite numbers.`);
             if (config === null || typeof config !== "object")
                 throw new Error(`Chalkboard.plot.barplot: Parameter "config" must be an object.`);
-            const _config = $(config, { fillStyle: "white" });
+            const _config = $(config, { fillStyle: "white" }, { name: "barplot", keys: [arr, bins], styles: ["stroke", "fill"], fillAlpha: 0.5 });
             _config.context.save();
             _config.context.translate(_config.x, _config.y);
             _config.context.lineWidth = _config.lineWidth;
@@ -9040,12 +10269,45 @@ var Chalkboard;
             _config.context.restore();
             return bars;
         };
+        plot.colormap = (map, value, range = [0, 1], alpha = 1) => {
+            const stops = $stops(map, "Chalkboard.plot.colormap", 'Parameter "map"');
+            if (typeof value !== "number" || Number.isNaN(value))
+                throw new Error(`Chalkboard.plot.colormap: Parameter "value" must be a number.`);
+            if (!Array.isArray(range) || range.length !== 2 || !Number.isFinite(range[0]) || !Number.isFinite(range[1]))
+                throw new Error(`Chalkboard.plot.colormap: Parameter "range" must be an array of two finite numbers.`);
+            if (typeof alpha !== "number" || !(alpha >= 0 && alpha <= 1))
+                throw new Error(`Chalkboard.plot.colormap: Parameter "alpha" must be a number from 0 to 1.`);
+            return $format($interpolate(stops, value, range), alpha);
+        };
+        plot.colorpalette = (palette, index, alpha = 1) => {
+            const swatches = $swatches(palette, "Chalkboard.plot.colorpalette", 'Parameter "palette"');
+            if (!Number.isInteger(index))
+                throw new Error(`Chalkboard.plot.colorpalette: Parameter "index" must be an integer.`);
+            if (typeof alpha !== "number" || !(alpha >= 0 && alpha <= 1))
+                throw new Error(`Chalkboard.plot.colorpalette: Parameter "alpha" must be a number from 0 to 1.`);
+            const n = swatches.length;
+            return $format(swatches[((index % n) + n) % n], alpha);
+        };
+        plot.colorpaletteConfig = (palette, objects = []) => {
+            if (palette !== null)
+                $swatches(palette, "Chalkboard.plot.colorpaletteConfig", 'Parameter "palette"');
+            if (!Array.isArray(objects) || objects.some((object) => object === null || typeof object !== "object"))
+                throw new Error(`Chalkboard.plot.colorpaletteConfig: Parameter "objects" must be an array of objects.`);
+            $active = Array.isArray(palette) ? palette.slice() : palette;
+            $bound = new WeakMap();
+            $assigned = new Map();
+            for (let k = 0; k < objects.length; k++) {
+                if (!$bound.has(objects[k]))
+                    $bound.set(objects[k], k);
+            }
+            $next = objects.length;
+        };
         plot.comp = (comp, config) => {
             if (comp === null || typeof comp !== "object" || typeof comp.a !== "number" || !Number.isFinite(comp.a) || typeof comp.b !== "number" || !Number.isFinite(comp.b))
                 throw new Error(`Chalkboard.plot.comp: Parameter "comp" must be a complex number.`);
             if (config === null || typeof config !== "object")
                 throw new Error(`Chalkboard.plot.comp: Parameter "config" must be an object.`);
-            const _config = $(config, { fillStyle: "black", lineWidth: 5 });
+            const _config = $(config, { fillStyle: "black", lineWidth: 5 }, { name: "comp", keys: [comp], styles: ["fill"] });
             _config.context.fillStyle = _config.fillStyle;
             _config.context.save();
             _config.context.translate(_config.x, _config.y);
@@ -9062,27 +10324,27 @@ var Chalkboard;
                 throw new Error(`Chalkboard.plot.convolution: Parameter "func2" must be a mathematical function object.`);
             if (config === null || typeof config !== "object")
                 throw new Error(`Chalkboard.plot.convolution: Parameter "config" must be an object.`);
-            const _config = $(config, { domain: [-10, 10], res: 25 });
+            const _config = $(config, { domain: [-10, 10], res: 25 }, config.colormap === undefined ? { name: "convolution", keys: [func1, func2] } : undefined);
+            const by = $colorby(_config, "y", "Chalkboard.plot.convolution");
+            const values = [];
             const data = [];
             _config.context.save();
             _config.context.translate(_config.x, _config.y);
             _config.context.lineWidth = _config.lineWidth;
             _config.context.strokeStyle = _config.strokeStyle;
-            _config.context.beginPath();
+            const points = [];
             const discontinuityThreshold = (_config.context.canvas.height / _config.size) * 1.5;
             let previousY = null;
             for (let i = _config.domain[0] / _config.size; i <= _config.domain[1] / _config.size; i += _config.res) {
-                const currentY = -Chalkboard.calc.convolution(func1, func2, i * _config.size) / _config.size;
-                if (previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold) {
-                    _config.context.moveTo(i, currentY);
-                }
-                else {
-                    _config.context.lineTo(i, currentY);
-                }
+                const value = Chalkboard.calc.convolution(func1, func2, i * _config.size);
+                const currentY = -value / _config.size;
+                points.push([i, currentY, previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold]);
+                if (by)
+                    values.push(by(i * _config.size, value, i * _config.size));
                 previousY = currentY;
                 data.push([i, Chalkboard.calc.convolution(func1, func2, i)]);
             }
-            _config.context.stroke();
+            $path(_config.context, points, by ? values : null, _config.colormap, _config.colorrange, "Chalkboard.plot.convolution");
             _config.context.restore();
             return data;
         };
@@ -9093,53 +10355,58 @@ var Chalkboard;
                 throw new Error(`Chalkboard.plot.correlation: Parameter "func2" must be a mathematical function object.`);
             if (config === null || typeof config !== "object")
                 throw new Error(`Chalkboard.plot.correlation: Parameter "config" must be an object.`);
-            const _config = $(config, { domain: [-10, 10], res: 25 });
+            const _config = $(config, { domain: [-10, 10], res: 25 }, config.colormap === undefined ? { name: "correlation", keys: [func1, func2] } : undefined);
+            const by = $colorby(_config, "y", "Chalkboard.plot.correlation");
+            const values = [];
             const data = [];
             _config.context.save();
             _config.context.translate(_config.x, _config.y);
             _config.context.lineWidth = _config.lineWidth;
             _config.context.strokeStyle = _config.strokeStyle;
-            _config.context.beginPath();
+            const points = [];
             const discontinuityThreshold = (_config.context.canvas.height / _config.size) * 1.5;
             let previousY = null;
             for (let i = _config.domain[0] / _config.size; i <= _config.domain[1] / _config.size; i += _config.res) {
-                const currentY = -Chalkboard.calc.correlation(func1, func2, i * _config.size) / _config.size;
-                if (previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold) {
-                    _config.context.moveTo(i, currentY);
-                }
-                else {
-                    _config.context.lineTo(i, currentY);
-                }
+                const value = Chalkboard.calc.correlation(func1, func2, i * _config.size);
+                const currentY = -value / _config.size;
+                points.push([i, currentY, previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold]);
+                if (by)
+                    values.push(by(i * _config.size, value, i * _config.size));
                 previousY = currentY;
                 data.push([i, Chalkboard.calc.correlation(func1, func2, i)]);
             }
-            _config.context.stroke();
+            $path(_config.context, points, by ? values : null, _config.colormap, _config.colorrange, "Chalkboard.plot.correlation");
             _config.context.restore();
             return data;
         };
         plot.definition = (func, config) => {
-            const _config = $(config, { domain: (func.field === "comp" ? [[-10, 10], [-10, 10]] : [-10, 10]), res: (func.field === "comp" ? 5 : 1), isInverse: false, isPolar: false });
+            const _config = $(config, { domain: (func.field === "comp" ? [[-10, 10], [-10, 10]] : [-10, 10]), res: (func.field === "comp" ? 5 : 1), isInverse: false, isPolar: false }, func.field !== "comp" && config?.colormap === undefined ? { name: "definition", keys: [func] } : undefined);
             const xdomain = _config.domain;
             const xydomain = _config.domain;
+            const complex = func.field === "comp" ? (_config.colorby ?? "both") : null;
+            if (complex !== null && complex !== "both" && complex !== "argument" && complex !== "magnitude")
+                throw new Error(`Chalkboard.plot.definition: Property "config.colorby" must be "both", "argument", or "magnitude" for complex functions.`);
+            const stops = complex !== null ? $stops(_config.colormap ?? (complex === "magnitude" ? "viridis" : "hsv"), "Chalkboard.plot.definition", 'Property "config.colormap"') : null;
+            const colorrange = complex !== null ? $range(_config.colorrange, "Chalkboard.plot.definition") : undefined;
+            const by = complex === null ? $colorby(_config, "y", "Chalkboard.plot.definition") : null;
+            const values = [];
             const data = [];
             _config.context.save();
             _config.context.translate(_config.x, _config.y);
             _config.context.lineWidth = _config.lineWidth;
             _config.context.strokeStyle = _config.strokeStyle;
-            _config.context.beginPath();
+            const points = [];
             const discontinuityThreshold = (_config.context.canvas.height / _config.size) * 1.5;
             let previousY = null;
             let previousX = null;
             if (func.type === "scalar2d" && !_config.isInverse && !_config.isPolar) {
                 const f = func.rule;
                 for (let i = xdomain[0] / _config.size; i <= xdomain[1] / _config.size; i += _config.res) {
-                    const currentY = -f(i * _config.size) / _config.size;
-                    if (previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold) {
-                        _config.context.moveTo(i, currentY);
-                    }
-                    else {
-                        _config.context.lineTo(i, currentY);
-                    }
+                    const value = f(i * _config.size);
+                    const currentY = -value / _config.size;
+                    points.push([i, currentY, previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold]);
+                    if (by)
+                        values.push(by(i * _config.size, value, i * _config.size));
                     previousY = currentY;
                     data.push([i, f(i)]);
                 }
@@ -9147,14 +10414,12 @@ var Chalkboard;
             else if (func.type === "scalar2d" && _config.isInverse && !_config.isPolar) {
                 const f = func.rule;
                 for (let i = xdomain[0] / _config.size; i <= xdomain[1] / _config.size; i += _config.res) {
-                    const currentX = f(i * _config.size) / _config.size;
+                    const value = f(i * _config.size);
+                    const currentX = value / _config.size;
                     const currentY = -i;
-                    if (previousX === null || Math.abs(currentX - previousX) > discontinuityThreshold) {
-                        _config.context.moveTo(currentX, currentY);
-                    }
-                    else {
-                        _config.context.lineTo(currentX, currentY);
-                    }
+                    points.push([currentX, currentY, previousX === null || Math.abs(currentX - previousX) > discontinuityThreshold]);
+                    if (by)
+                        values.push(by(value, i * _config.size, i * _config.size));
                     previousX = currentX;
                     data.push([f(i), i]);
                 }
@@ -9162,14 +10427,12 @@ var Chalkboard;
             else if (func.type === "scalar2d" && !_config.isInverse && _config.isPolar) {
                 const r = func.rule;
                 for (let i = xdomain[0] / _config.size; i <= xdomain[1] / _config.size; i += _config.res) {
-                    const currentX = (r(i * _config.size) / _config.size) * Chalkboard.trig.cos(i * _config.size);
+                    const radius = r(i * _config.size);
+                    const currentX = (radius / _config.size) * Chalkboard.trig.cos(i * _config.size);
                     const currentY = (-r(i * _config.size) / _config.size) * Chalkboard.trig.sin(i * _config.size);
-                    if (previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold) {
-                        _config.context.moveTo(currentX, currentY);
-                    }
-                    else {
-                        _config.context.lineTo(currentX, currentY);
-                    }
+                    points.push([currentX, currentY, previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold]);
+                    if (by)
+                        values.push(by(radius * Chalkboard.trig.cos(i * _config.size), radius * Chalkboard.trig.sin(i * _config.size), i * _config.size));
                     previousY = currentY;
                     data.push([i, r(i)]);
                 }
@@ -9177,41 +10440,62 @@ var Chalkboard;
             else if (func.type === "curve2d") {
                 const f = func.rule;
                 for (let i = xdomain[0] / _config.size; i <= xdomain[1] / _config.size; i += _config.res) {
-                    const currentX = f[0](i * _config.size) / _config.size;
-                    const currentY = -f[1](i * _config.size) / _config.size;
-                    if (previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold) {
-                        _config.context.moveTo(currentX, currentY);
-                    }
-                    else {
-                        _config.context.lineTo(currentX, currentY);
-                    }
+                    const valueX = f[0](i * _config.size);
+                    const currentX = valueX / _config.size;
+                    const valueY = f[1](i * _config.size);
+                    const currentY = -valueY / _config.size;
+                    points.push([currentX, currentY, previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold]);
+                    if (by)
+                        values.push(by(valueX, valueY, i * _config.size));
                     previousY = currentY;
                     data.push([f[0](i), f[1](i)]);
                 }
             }
             else if (func.field === "comp") {
                 const f = func.rule;
+                const tiles = [];
+                let lo = Infinity, hi = -Infinity;
                 for (let i = xydomain[0][0] / _config.size; i <= xydomain[0][1] / _config.size; i += _config.res) {
                     for (let j = xydomain[1][0] / _config.size; j <= xydomain[1][1] / _config.size; j += _config.res) {
-                        const z = Chalkboard.comp.init(f[0](i * _config.size, j * _config.size) / _config.size, f[1](i * _config.size, j * _config.size) / _config.size);
-                        if (z.a === 0 && z.b === 0) {
-                            _config.context.fillStyle = "rgb(0, 0, 0)";
+                        const a = f[0](i * _config.size, -j * _config.size), b = f[1](i * _config.size, -j * _config.size);
+                        tiles.push([i, j, a, b]);
+                        const magnitude = Math.hypot(a, b);
+                        if (Number.isFinite(magnitude)) {
+                            lo = Math.min(lo, magnitude);
+                            hi = Math.max(hi, magnitude);
                         }
-                        else if (z.a === Infinity && z.b === Infinity) {
-                            _config.context.fillStyle = "rgb(255, 255, 255)";
-                        }
-                        else {
-                            _config.context.fillStyle = "hsl(" + Chalkboard.trig.toDeg(Chalkboard.comp.arg(z)) + ", 100%, " + (Chalkboard.trig.tanh(Chalkboard.comp.mag(z) / Chalkboard.real.pow(10, 20)) + 0.5) * 100 + "%)";
-                        }
-                        _config.context.fillRect(i, j, 5, 5);
-                        data.push([f[0](i, j), f[1](i, j)]);
+                        data.push([f[0](i, -j), f[1](i, -j)]);
                     }
+                }
+                const range = colorrange ?? (lo <= hi ? [lo, hi] : [0, 1]);
+                for (let k = 0; k < tiles.length; k++) {
+                    const i = tiles[k][0], j = tiles[k][1], a = tiles[k][2], b = tiles[k][3];
+                    if (!Number.isFinite(a) || !Number.isFinite(b)) {
+                        _config.context.fillStyle = "rgb(255, 255, 255)";
+                    }
+                    else if (complex === "magnitude") {
+                        _config.context.fillStyle = $format($interpolate(stops, Math.hypot(a, b), range), 1);
+                    }
+                    else if (a === 0 && b === 0) {
+                        _config.context.fillStyle = "rgb(0, 0, 0)";
+                    }
+                    else {
+                        const rgb = $interpolate(stops, ((Math.atan2(b, a) / (2 * Math.PI)) % 1 + 1) % 1, [0, 1]);
+                        if (complex === "both") {
+                            const L = (2 / Math.PI) * Math.atan(Math.hypot(a, b));
+                            for (let c = 0; c < 3; c++)
+                                rgb[c] = L < 0.5 ? Math.round(rgb[c] * 2 * L) : Math.round(rgb[c] + (255 - rgb[c]) * (2 * L - 1));
+                        }
+                        _config.context.fillStyle = $format(rgb, 1);
+                    }
+                    _config.context.fillRect(i, j, _config.res, _config.res);
                 }
             }
             else {
                 throw new Error(`Chalkboard.plot.definition: Parameter "func" must be of type ChalkboardFunction with a property "type" of expl, inve, pola, curv, or comp.`);
             }
-            _config.context.stroke();
+            if (func.field !== "comp")
+                $path(_config.context, points, by ? values : null, _config.colormap, _config.colorrange, "Chalkboard.plot.definition");
             _config.context.restore();
             return data;
         };
@@ -9220,42 +10504,40 @@ var Chalkboard;
                 throw new Error(`Chalkboard.plot.dfdx: Parameter "func" must be a mathematical function object.`);
             if (config === null || typeof config !== "object")
                 throw new Error(`Chalkboard.plot.dfdx: Parameter "config" must be an object.`);
-            const _config = $(config, { domain: [-10, 10], res: 25, isInverse: false });
+            const _config = $(config, { domain: [-10, 10], res: 25, isInverse: false }, config.colormap === undefined ? { name: "dfdx", keys: [func] } : undefined);
+            const by = $colorby(_config, "y", "Chalkboard.plot.dfdx");
+            const values = [];
             const data = [];
             _config.context.save();
             _config.context.translate(_config.x, _config.y);
             _config.context.lineWidth = _config.lineWidth;
             _config.context.strokeStyle = _config.strokeStyle;
-            _config.context.beginPath();
+            const points = [];
             const discontinuityThreshold = (_config.context.canvas.height / _config.size) * 1.5;
             let previousY = null;
             let previousX = null;
             for (let i = _config.domain[0] / _config.size; i <= _config.domain[1] / _config.size; i += _config.res) {
                 if (func.type === "scalar2d" && !_config.isInverse) {
-                    const currentY = -Chalkboard.calc.dfdx(func, i * _config.size) / _config.size;
-                    if (previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold) {
-                        _config.context.moveTo(i, currentY);
-                    }
-                    else {
-                        _config.context.lineTo(i, currentY);
-                    }
+                    const value = Chalkboard.calc.dfdx(func, i * _config.size);
+                    const currentY = -value / _config.size;
+                    points.push([i, currentY, previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold]);
+                    if (by)
+                        values.push(by(i * _config.size, value, i * _config.size));
                     previousY = currentY;
                     data.push([i, Chalkboard.calc.dfdx(func, i)]);
                 }
                 else if (func.type === "scalar2d" && _config.isInverse) {
-                    const currentX = Chalkboard.calc.dfdx(func, i * _config.size) / _config.size;
+                    const value = Chalkboard.calc.dfdx(func, i * _config.size);
+                    const currentX = value / _config.size;
                     const currentY = -i;
-                    if (previousX === null || Math.abs(currentX - previousX) > discontinuityThreshold) {
-                        _config.context.moveTo(currentX, currentY);
-                    }
-                    else {
-                        _config.context.lineTo(currentX, currentY);
-                    }
+                    points.push([currentX, currentY, previousX === null || Math.abs(currentX - previousX) > discontinuityThreshold]);
+                    if (by)
+                        values.push(by(value, i * _config.size, i * _config.size));
                     previousX = currentX;
                     data.push([Chalkboard.calc.dfdx(func, i), i]);
                 }
             }
-            _config.context.stroke();
+            $path(_config.context, points, by ? values : null, _config.colormap, _config.colorrange, "Chalkboard.plot.dfdx");
             _config.context.restore();
             return data;
         };
@@ -9264,42 +10546,40 @@ var Chalkboard;
                 throw new Error(`Chalkboard.plot.d2fdx2: Parameter "func" must be a mathematical function object.`);
             if (config === null || typeof config !== "object")
                 throw new Error(`Chalkboard.plot.d2fdx2: Parameter "config" must be an object.`);
-            const _config = $(config, { domain: [-10, 10], res: 25, isInverse: false });
+            const _config = $(config, { domain: [-10, 10], res: 25, isInverse: false }, config.colormap === undefined ? { name: "d2fdx2", keys: [func] } : undefined);
+            const by = $colorby(_config, "y", "Chalkboard.plot.d2fdx2");
+            const values = [];
             const data = [];
             _config.context.save();
             _config.context.translate(_config.x, _config.y);
             _config.context.lineWidth = _config.lineWidth;
             _config.context.strokeStyle = _config.strokeStyle;
-            _config.context.beginPath();
+            const points = [];
             const discontinuityThreshold = (_config.context.canvas.height / _config.size) * 1.5;
             let previousY = null;
             let previousX = null;
             for (let i = _config.domain[0] / _config.size; i <= _config.domain[1] / _config.size; i += _config.res) {
                 if (func.type === "scalar2d" && !_config.isInverse) {
-                    const currentY = -Chalkboard.calc.d2fdx2(func, i * _config.size) / _config.size;
-                    if (previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold) {
-                        _config.context.moveTo(i, currentY);
-                    }
-                    else {
-                        _config.context.lineTo(i, currentY);
-                    }
+                    const value = Chalkboard.calc.d2fdx2(func, i * _config.size);
+                    const currentY = -value / _config.size;
+                    points.push([i, currentY, previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold]);
+                    if (by)
+                        values.push(by(i * _config.size, value, i * _config.size));
                     previousY = currentY;
                     data.push([i, Chalkboard.calc.d2fdx2(func, i)]);
                 }
                 else if (func.type === "scalar2d" && _config.isInverse) {
-                    const currentX = Chalkboard.calc.d2fdx2(func, i * _config.size) / _config.size;
+                    const value = Chalkboard.calc.d2fdx2(func, i * _config.size);
+                    const currentX = value / _config.size;
                     const currentY = -i;
-                    if (previousX === null || Math.abs(currentX - previousX) > discontinuityThreshold) {
-                        _config.context.moveTo(currentX, currentY);
-                    }
-                    else {
-                        _config.context.lineTo(currentX, currentY);
-                    }
+                    points.push([currentX, currentY, previousX === null || Math.abs(currentX - previousX) > discontinuityThreshold]);
+                    if (by)
+                        values.push(by(value, i * _config.size, i * _config.size));
                     previousX = currentX;
                     data.push([Chalkboard.calc.d2fdx2(func, i), i]);
                 }
             }
-            _config.context.stroke();
+            $path(_config.context, points, by ? values : null, _config.colormap, _config.colorrange, "Chalkboard.plot.d2fdx2");
             _config.context.restore();
             return data;
         };
@@ -9308,21 +10588,36 @@ var Chalkboard;
                 throw new Error(`Chalkboard.plot.field: Parameter "vectfield" must be a mathematical function object.`);
             if (config === null || typeof config !== "object")
                 throw new Error(`Chalkboard.plot.field: Parameter "config" must be an object.`);
-            const _config = $(config, { domain: [[-10, 10], [-10, 10]], res: 25 });
+            const _config = $(config, { domain: [[-10, 10], [-10, 10]], res: 25 }, config.colormap === undefined ? { name: "field", keys: [vectfield] } : undefined);
+            const by = $colorby(_config, "magnitude", "Chalkboard.plot.field");
             const data = [];
+            const arrows = [];
+            const values = [];
+            for (let i = _config.domain[0][0] / _config.size; i <= _config.domain[0][1] / _config.size; i += _config.res) {
+                for (let j = _config.domain[1][0] / _config.size; j <= _config.domain[1][1] / _config.size; j += _config.res) {
+                    const v = Chalkboard.vect.fromField(vectfield, Chalkboard.vect.init(i, -j));
+                    if (by)
+                        values.push(by(i, -j, arrows.length, Math.hypot(v.x, v.y)));
+                    arrows.push([i, j, v.x, v.y]);
+                    data.push([i + v.x, j - v.y]);
+                }
+            }
+            const color = by ? $gradient(values, _config.colormap, _config.colorrange, "Chalkboard.plot.field") : null;
             _config.context.strokeStyle = _config.strokeStyle;
             _config.context.lineWidth = _config.lineWidth;
             _config.context.save();
             _config.context.translate(_config.x, _config.y);
-            for (let i = _config.domain[0][0] / _config.size; i <= _config.domain[0][1] / _config.size; i += _config.res) {
-                for (let j = _config.domain[1][0] / _config.size; j <= _config.domain[1][1] / _config.size; j += _config.res) {
-                    const v = Chalkboard.vect.fromField(vectfield, Chalkboard.vect.init(i, j));
-                    _config.context.beginPath();
-                    _config.context.moveTo(i, j);
-                    _config.context.lineTo(i + v.x, j + v.y);
-                    _config.context.stroke();
-                    data.push([i + v.x, j + v.y]);
+            for (let k = 0; k < arrows.length; k++) {
+                const i = arrows[k][0], j = arrows[k][1];
+                if (color) {
+                    if (!Number.isFinite(values[k]))
+                        continue;
+                    _config.context.strokeStyle = color(values[k]);
                 }
+                _config.context.beginPath();
+                _config.context.moveTo(i, j);
+                _config.context.lineTo(i + arrows[k][2], j - arrows[k][3]);
+                _config.context.stroke();
             }
             _config.context.restore();
             return data;
@@ -9332,27 +10627,27 @@ var Chalkboard;
                 throw new Error(`Chalkboard.plot.Fourier: Parameter "func" must be a mathematical function object.`);
             if (config === null || typeof config !== "object")
                 throw new Error(`Chalkboard.plot.Fourier: Parameter "config" must be an object.`);
-            const _config = $(config, { domain: [-10, 10], res: 25 });
+            const _config = $(config, { domain: [-10, 10], res: 25 }, config.colormap === undefined ? { name: "Fourier", keys: [func] } : undefined);
+            const by = $colorby(_config, "y", "Chalkboard.plot.Fourier");
+            const values = [];
             const data = [];
             _config.context.save();
             _config.context.translate(_config.x, _config.y);
             _config.context.lineWidth = _config.lineWidth;
             _config.context.strokeStyle = _config.strokeStyle;
-            _config.context.beginPath();
+            const points = [];
             const discontinuityThreshold = (_config.context.canvas.height / _config.size) * 1.5;
             let previousY = null;
             for (let i = _config.domain[0] / _config.size; i <= _config.domain[1] / _config.size; i += _config.res) {
-                const currentY = -Chalkboard.calc.Fourier(func, i * _config.size) / _config.size;
-                if (previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold) {
-                    _config.context.moveTo(i, currentY);
-                }
-                else {
-                    _config.context.lineTo(i, currentY);
-                }
+                const value = Chalkboard.calc.Fourier(func, i * _config.size);
+                const currentY = -value / _config.size;
+                points.push([i, currentY, previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold]);
+                if (by)
+                    values.push(by(i * _config.size, value, i * _config.size));
                 previousY = currentY;
                 data.push([i, Chalkboard.calc.Fourier(func, i)]);
             }
-            _config.context.stroke();
+            $path(_config.context, points, by ? values : null, _config.colormap, _config.colorrange, "Chalkboard.plot.Fourier");
             _config.context.restore();
             return data;
         };
@@ -9361,42 +10656,40 @@ var Chalkboard;
                 throw new Error(`Chalkboard.plot.fxdx: Parameter "func" must be a mathematical function object.`);
             if (config === null || typeof config !== "object")
                 throw new Error(`Chalkboard.plot.fxdx: Parameter "config" must be an object.`);
-            const _config = $(config, { domain: [-10, 10], res: 25, isInverse: false });
+            const _config = $(config, { domain: [-10, 10], res: 25, isInverse: false }, config.colormap === undefined ? { name: "fxdx", keys: [func] } : undefined);
+            const by = $colorby(_config, "y", "Chalkboard.plot.fxdx");
+            const values = [];
             const data = [];
             _config.context.save();
             _config.context.translate(_config.x, _config.y);
             _config.context.lineWidth = _config.lineWidth;
             _config.context.strokeStyle = _config.strokeStyle;
-            _config.context.beginPath();
+            const points = [];
             const discontinuityThreshold = (_config.context.canvas.height / _config.size) * 1.5;
             let previousY = null;
             let previousX = null;
             for (let i = _config.domain[0] / _config.size; i <= _config.domain[1] / _config.size; i += _config.res) {
                 if (func.type === "scalar2d" && !_config.isInverse) {
-                    const currentY = -Chalkboard.calc.fxdx(func, 0, i * _config.size) / _config.size;
-                    if (previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold) {
-                        _config.context.moveTo(i, currentY);
-                    }
-                    else {
-                        _config.context.lineTo(i, currentY);
-                    }
+                    const value = Chalkboard.calc.fxdx(func, 0, i * _config.size);
+                    const currentY = -value / _config.size;
+                    points.push([i, currentY, previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold]);
+                    if (by)
+                        values.push(by(i * _config.size, value, i * _config.size));
                     previousY = currentY;
                     data.push([i, Chalkboard.calc.fxdx(func, 0, i)]);
                 }
                 else if (func.type === "scalar2d" && _config.isInverse) {
-                    const currentX = Chalkboard.calc.fxdx(func, 0, i * _config.size) / _config.size;
+                    const value = Chalkboard.calc.fxdx(func, 0, i * _config.size);
+                    const currentX = value / _config.size;
                     const currentY = -i;
-                    if (previousX === null || Math.abs(currentX - previousX) > discontinuityThreshold) {
-                        _config.context.moveTo(currentX, currentY);
-                    }
-                    else {
-                        _config.context.lineTo(currentX, currentY);
-                    }
+                    points.push([currentX, currentY, previousX === null || Math.abs(currentX - previousX) > discontinuityThreshold]);
+                    if (by)
+                        values.push(by(value, i * _config.size, i * _config.size));
                     previousX = currentX;
                     data.push([Chalkboard.calc.fxdx(func, 0, i), i]);
                 }
             }
-            _config.context.stroke();
+            $path(_config.context, points, by ? values : null, _config.colormap, _config.colorrange, "Chalkboard.plot.fxdx");
             _config.context.restore();
             return data;
         };
@@ -9405,42 +10698,40 @@ var Chalkboard;
                 throw new Error(`Chalkboard.plot.Laplace: Parameter "func" must be a mathematical function object.`);
             if (config === null || typeof config !== "object")
                 throw new Error(`Chalkboard.plot.Laplace: Parameter "config" must be an object.`);
-            const _config = $(config, { domain: [-10, 10], res: 25 });
+            const _config = $(config, { domain: [-10, 10], res: 25 }, config.colormap === undefined ? { name: "Laplace", keys: [func] } : undefined);
+            const by = $colorby(_config, "y", "Chalkboard.plot.Laplace");
+            const values = [];
             const data = [];
             _config.context.save();
             _config.context.translate(_config.x, _config.y);
             _config.context.lineWidth = _config.lineWidth;
             _config.context.strokeStyle = _config.strokeStyle;
-            _config.context.beginPath();
+            const points = [];
             const discontinuityThreshold = (_config.context.canvas.height / _config.size) * 1.5;
             let previousY = null;
             if (_config.domain[0] >= 0) {
                 for (let i = _config.domain[0] / _config.size; i <= _config.domain[1] / _config.size; i += _config.res) {
-                    const currentY = -Chalkboard.calc.Laplace(func, i * _config.size) / _config.size;
-                    if (previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold) {
-                        _config.context.moveTo(i, currentY);
-                    }
-                    else {
-                        _config.context.lineTo(i, currentY);
-                    }
+                    const value = Chalkboard.calc.Laplace(func, i * _config.size);
+                    const currentY = -value / _config.size;
+                    points.push([i, currentY, previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold]);
+                    if (by)
+                        values.push(by(i * _config.size, value, i * _config.size));
                     previousY = currentY;
                     data.push([i, Chalkboard.calc.Laplace(func, i)]);
                 }
             }
             else {
                 for (let i = 0; i <= _config.domain[1] / _config.size; i += _config.res) {
-                    const currentY = -Chalkboard.calc.Laplace(func, i * _config.size) / _config.size;
-                    if (previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold) {
-                        _config.context.moveTo(i, currentY);
-                    }
-                    else {
-                        _config.context.lineTo(i, currentY);
-                    }
+                    const value = Chalkboard.calc.Laplace(func, i * _config.size);
+                    const currentY = -value / _config.size;
+                    points.push([i, currentY, previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold]);
+                    if (by)
+                        values.push(by(i * _config.size, value, i * _config.size));
                     previousY = currentY;
                     data.push([i, Chalkboard.calc.Laplace(func, i)]);
                 }
             }
-            _config.context.stroke();
+            $path(_config.context, points, by ? values : null, _config.colormap, _config.colorrange, "Chalkboard.plot.Laplace");
             _config.context.restore();
             return data;
         };
@@ -9451,7 +10742,9 @@ var Chalkboard;
                 throw new Error(`Chalkboard.plot.lineplot: Parameter "bins" must be an array of finite numbers.`);
             if (config === null || typeof config !== "object")
                 throw new Error(`Chalkboard.plot.lineplot: Parameter "config" must be an object.`);
-            const _config = $(config);
+            const _config = $(config, {}, config.colormap === undefined ? { name: "lineplot", keys: [arr, bins] } : undefined);
+            const by = $colorby(_config, "y", "Chalkboard.plot.lineplot");
+            const values = [];
             _config.context.save();
             _config.context.translate(_config.x, _config.y);
             _config.context.lineWidth = _config.lineWidth;
@@ -9464,14 +10757,19 @@ var Chalkboard;
             for (let i = 0; i < verts.length; i++) {
                 counts.push(verts[i].length);
             }
-            _config.context.beginPath();
-            _config.context.moveTo(bins[0] / _config.size, 0);
+            const points = [[bins[0] / _config.size, 0, true]];
+            if (by)
+                values.push(by(bins[0], 0, bins[0]));
             for (let i = 0; i < counts.length; i++) {
                 const midX = (bins[i] + bins[i + 1]) / 2 / _config.size;
-                _config.context.lineTo(midX, -counts[i] / _config.size);
+                points.push([midX, -counts[i] / _config.size, false]);
+                if (by)
+                    values.push(by((bins[i] + bins[i + 1]) / 2, counts[i], (bins[i] + bins[i + 1]) / 2));
             }
-            _config.context.lineTo(bins[bins.length - 1] / _config.size, 0);
-            _config.context.stroke();
+            points.push([bins[bins.length - 1] / _config.size, 0, false]);
+            if (by)
+                values.push(by(bins[bins.length - 1], 0, bins[bins.length - 1]));
+            $path(_config.context, points, by ? values : null, _config.colormap, _config.colorrange, "Chalkboard.plot.lineplot");
             _config.context.restore();
             return verts;
         };
@@ -9480,7 +10778,8 @@ var Chalkboard;
                 throw new Error(`Chalkboard.plot.matr: Parameter "matr" must be a matrix.`);
             if (config === null || typeof config !== "object")
                 throw new Error(`Chalkboard.plot.matr: Parameter "config" must be an object.`);
-            const _config = $(config, { domain: [-10, 10] });
+            const _config = $(config, { domain: [-10, 10] }, { name: "matr", keys: [matr], parts: 2 });
+            const second = _config.paletteSlot !== undefined && $active !== null ? Chalkboard.plot.colorpalette($active, _config.paletteSlot + 1) : _config.strokeStyle;
             for (let i = _config.domain[0]; i <= _config.domain[1]; i++) {
                 Chalkboard.plot.vect(Chalkboard.vect.init(matr[0][0], matr[1][0]), {
                     x: _config.x,
@@ -9502,7 +10801,7 @@ var Chalkboard;
                     x: _config.x + (i / _config.size) * matr[0][0],
                     y: _config.y,
                     size: _config.size,
-                    strokeStyle: _config.strokeStyle,
+                    strokeStyle: second,
                     lineWidth: _config.lineWidth / 4,
                     context: _config.context
                 });
@@ -9510,23 +10809,27 @@ var Chalkboard;
                     x: _config.x + (i / _config.size) * matr[0][0],
                     y: _config.y,
                     size: _config.size,
-                    strokeStyle: _config.strokeStyle,
+                    strokeStyle: second,
                     lineWidth: _config.lineWidth / 4,
                     context: _config.context
                 });
             }
-            Chalkboard.plot.vect(Chalkboard.vect.init(matr[0][0], matr[1][0]), _config);
-            Chalkboard.plot.vect(Chalkboard.vect.init(-matr[0][0], -matr[1][0]), _config);
-            Chalkboard.plot.vect(Chalkboard.vect.init(matr[0][1], matr[1][1]), _config);
-            Chalkboard.plot.vect(Chalkboard.vect.init(-matr[0][1], -matr[1][1]), _config);
+            const firstConfig = Object.assign({}, _config, { strokeStyle: _config.strokeStyle });
+            const secondConfig = Object.assign({}, _config, { strokeStyle: second });
+            Chalkboard.plot.vect(Chalkboard.vect.init(matr[0][0], matr[1][0]), firstConfig);
+            Chalkboard.plot.vect(Chalkboard.vect.init(-matr[0][0], -matr[1][0]), firstConfig);
+            Chalkboard.plot.vect(Chalkboard.vect.init(matr[0][1], matr[1][1]), secondConfig);
+            Chalkboard.plot.vect(Chalkboard.vect.init(-matr[0][1], -matr[1][1]), secondConfig);
             return matr;
         };
         plot.ode = (sol, config = {}) => {
-            const _config = $(config, { phase: false, i: 0, j: 1 });
             if (!sol || !Array.isArray(sol.t) || !Array.isArray(sol.y))
                 throw new Error(`Chalkboard.plot.ode: Parameter "sol" must have properties "t" and "y" as arrays.`);
             if (sol.t.length !== sol.y.length || sol.t.length === 0)
                 throw new Error(`Chalkboard.plot.ode: Invalid solution object (length mismatch or empty).`);
+            const _config = $(config, { phase: false, i: 0, j: 1 }, config.colormap === undefined ? { name: "ode", keys: [sol], parts: sol.y[0].length, part: Number.isInteger(config.i) ? config.i : 0 } : undefined);
+            const by = $colorby(_config, "t", "Chalkboard.plot.ode");
+            const values = [];
             const dim = sol.y[0].length;
             if (!Number.isInteger(_config.i) || _config.i < 0)
                 throw new Error(`Chalkboard.plot.ode: Parameter "config.i" must be a non-negative integer.`);
@@ -9545,15 +10848,14 @@ var Chalkboard;
             _config.context.translate(_config.x, _config.y);
             _config.context.lineWidth = _config.lineWidth;
             _config.context.strokeStyle = _config.strokeStyle;
-            _config.context.beginPath();
+            const points = [];
             if (!_config.phase) {
                 for (let k = 0; k < sol.t.length; k++) {
                     const X = sol.t[k] / _config.size;
                     const Y = -sol.y[k][_config.i] / _config.size;
-                    if (k === 0)
-                        _config.context.moveTo(X, Y);
-                    else
-                        _config.context.lineTo(X, Y);
+                    points.push([X, Y, k === 0]);
+                    if (by)
+                        values.push(by(sol.t[k], sol.y[k][_config.i], sol.t[k]));
                     data.push([sol.t[k], sol.y[k][_config.i]]);
                 }
             }
@@ -9561,16 +10863,73 @@ var Chalkboard;
                 for (let k = 0; k < sol.y.length; k++) {
                     const X = sol.y[k][_config.i] / _config.size;
                     const Y = -sol.y[k][_config.j] / _config.size;
-                    if (k === 0)
-                        _config.context.moveTo(X, Y);
-                    else
-                        _config.context.lineTo(X, Y);
+                    points.push([X, Y, k === 0]);
+                    if (by)
+                        values.push(by(sol.y[k][_config.i], sol.y[k][_config.j], sol.t[k]));
                     data.push([sol.y[k][_config.i], sol.y[k][_config.j]]);
                 }
             }
-            _config.context.stroke();
+            $path(_config.context, points, by ? values : null, _config.colormap, _config.colorrange, "Chalkboard.plot.ode");
             _config.context.restore();
             return data;
+        };
+        plot.pde = (sol, config = {}) => {
+            if (!sol || !Array.isArray(sol.t) || !Array.isArray(sol.y) || !sol.grid || !Array.isArray(sol.grid.x))
+                throw new Error(`Chalkboard.plot.pde: Parameter "sol" must be a solution of a partial differential equation, with properties "t", "y", and "grid".`);
+            if (config === null || typeof config !== "object")
+                throw new Error(`Chalkboard.plot.pde: Parameter "config" must be an object.`);
+            const snapshot = Chalkboard.diff.snapshot(sol, config.time ?? sol.t[sol.t.length - 1], config.component ?? 0);
+            const x = sol.grid.x;
+            if (!sol.grid.y) {
+                const u = snapshot;
+                const _config = $(config, {}, config.colormap === undefined ? { name: "pde", keys: [sol], parts: sol.y[0].length / x.length, part: Number.isInteger(config.component) ? config.component : 0 } : undefined);
+                const by = $colorby(_config, "y", "Chalkboard.plot.pde");
+                const points = [];
+                const values = [];
+                const data = [];
+                for (let n = 0; n < x.length; n++) {
+                    points.push([x[n] / _config.size, -u[n] / _config.size, n === 0]);
+                    if (by)
+                        values.push(by(x[n], u[n], x[n]));
+                    data.push([x[n], u[n]]);
+                }
+                _config.context.save();
+                _config.context.translate(_config.x, _config.y);
+                _config.context.lineWidth = _config.lineWidth;
+                _config.context.strokeStyle = _config.strokeStyle;
+                $path(_config.context, points, by ? values : null, _config.colormap, _config.colorrange, "Chalkboard.plot.pde");
+                _config.context.restore();
+                return data;
+            }
+            const U = snapshot, y = sol.grid.y;
+            const _config = $(config);
+            const stops = $stops(_config.colormap ?? "viridis", "Chalkboard.plot.pde", 'Property "config.colormap"');
+            let range = $range(_config.colorrange, "Chalkboard.plot.pde");
+            if (range === undefined) {
+                let lo = Infinity, hi = -Infinity;
+                for (let j = 0; j < U.length; j++) {
+                    for (let i = 0; i < U[j].length; i++) {
+                        if (!Number.isFinite(U[j][i]))
+                            continue;
+                        lo = Math.min(lo, U[j][i]);
+                        hi = Math.max(hi, U[j][i]);
+                    }
+                }
+                range = lo <= hi ? [lo, hi] : [0, 1];
+            }
+            const hx = (x[1] - x[0]) / _config.size, hy = (y[1] - y[0]) / _config.size;
+            _config.context.save();
+            _config.context.translate(_config.x, _config.y);
+            for (let j = 0; j < U.length; j++) {
+                for (let i = 0; i < U[j].length; i++) {
+                    if (!Number.isFinite(U[j][i]))
+                        continue;
+                    _config.context.fillStyle = $format($interpolate(stops, U[j][i], range), 1);
+                    _config.context.fillRect(x[i] / _config.size - hx / 2, -y[j] / _config.size - hy / 2, hx + 1, hy + 1);
+                }
+            }
+            _config.context.restore();
+            return U;
         };
         plot.rOplane = (config) => {
             if (config === null || typeof config !== "object")
@@ -9604,13 +10963,26 @@ var Chalkboard;
                 throw new Error(`Chalkboard.plot.scatterplot: Parameter "arr2" must be an array of finite numbers.`);
             if (config === null || typeof config !== "object")
                 throw new Error(`Chalkboard.plot.scatterplot: Parameter "config" must be an object.`);
-            const _config = $(config, { fillStyle: "black", lineWidth: 5 });
+            const _config = $(config, { fillStyle: "black", lineWidth: 5 }, config.colormap === undefined ? { name: "scatterplot", keys: [arr1, arr2], styles: ["fill"] } : undefined);
+            const by = $colorby(_config, "y", "Chalkboard.plot.scatterplot");
+            const values = [];
+            if (by && arr1.length === arr2.length)
+                for (let i = 0; i < arr1.length; i++)
+                    values.push(by(arr1[i], arr2[i], i));
+            const color = by ? $gradient(values, _config.colormap, _config.colorrange, "Chalkboard.plot.scatterplot") : null;
             const data = [];
             _config.context.save();
             _config.context.translate(_config.x, _config.y);
             _config.context.fillStyle = _config.fillStyle;
             if (arr1.length === arr2.length) {
                 for (let i = 0; i < arr1.length; i++) {
+                    if (color) {
+                        if (!Number.isFinite(values[i])) {
+                            data.push([arr1[i], arr2[i]]);
+                            continue;
+                        }
+                        _config.context.fillStyle = color(values[i]);
+                    }
                     _config.context.beginPath();
                     _config.context.ellipse(arr1[i] / _config.size, -arr2[i] / _config.size, _config.lineWidth, _config.lineWidth, 0, 0, Chalkboard.PI(2));
                     _config.context.fill();
@@ -9629,27 +11001,27 @@ var Chalkboard;
                 throw new Error(`Chalkboard.plot.Taylor: Parameter "a" must be a finite number.`);
             if (config === null || typeof config !== "object")
                 throw new Error(`Chalkboard.plot.Taylor: Parameter "config" must be an object.`);
-            const _config = $(config, { domain: [-10, 10], res: 25 });
+            const _config = $(config, { domain: [-10, 10], res: 25 }, config.colormap === undefined ? { name: "Taylor", keys: [func] } : undefined);
+            const by = $colorby(_config, "y", "Chalkboard.plot.Taylor");
+            const values = [];
             const data = [];
             _config.context.save();
             _config.context.translate(_config.x, _config.y);
             _config.context.lineWidth = _config.lineWidth;
             _config.context.strokeStyle = _config.strokeStyle;
-            _config.context.beginPath();
+            const points = [];
             const discontinuityThreshold = (_config.context.canvas.height / _config.size) * 1.5;
             let previousY = null;
             for (let i = _config.domain[0] / _config.size; i <= _config.domain[1] / _config.size; i += _config.res) {
-                const currentY = -Chalkboard.calc.Taylor(func, i * _config.size, n, a) / _config.size;
-                if (previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold) {
-                    _config.context.moveTo(i, currentY);
-                }
-                else {
-                    _config.context.lineTo(i, currentY);
-                }
+                const value = Chalkboard.calc.Taylor(func, i * _config.size, n, a);
+                const currentY = -value / _config.size;
+                points.push([i, currentY, previousY === null || Math.abs(currentY - previousY) > discontinuityThreshold]);
+                if (by)
+                    values.push(by(i * _config.size, value, i * _config.size));
                 previousY = currentY;
                 data.push([i, Chalkboard.calc.Taylor(func, i, n, a)]);
             }
-            _config.context.stroke();
+            $path(_config.context, points, by ? values : null, _config.colormap, _config.colorrange, "Chalkboard.plot.Taylor");
             _config.context.restore();
             return data;
         };
@@ -9658,7 +11030,7 @@ var Chalkboard;
                 throw new Error(`Chalkboard.plot.vect: Parameter "vect" must be a vector.`);
             if (config === null || typeof config !== "object")
                 throw new Error(`Chalkboard.plot.vect: Parameter "config" must be an object.`);
-            const _config = $(config, { lineWidth: 5 });
+            const _config = $(config, { lineWidth: 5 }, { name: "vect", keys: [vect] });
             vect = vect;
             _config.context.strokeStyle = _config.strokeStyle;
             _config.context.lineWidth = _config.lineWidth;
@@ -12568,30 +13940,52 @@ var Chalkboard;
                 return Chalkboard.real.define((x) => a * x + b);
             }
             else if (type === "polynomial") {
+                if (data.length < degree + 1)
+                    throw new Error(`Chalkboard.stat.regression: Parameter "data" must contain at least degree + 1 points for polynomial regression.`);
+                let center = 0;
+                for (let i = 0; i < data.length; i++) {
+                    center += data[i][0];
+                }
+                center /= data.length;
+                let spread = 0;
+                for (let i = 0; i < data.length; i++) {
+                    if (Math.abs(data[i][0] - center) > spread)
+                        spread = Math.abs(data[i][0] - center);
+                }
+                if (spread === 0)
+                    spread = 1;
                 const A = Chalkboard.matr.init();
                 for (let i = 0; i < data.length; i++) {
+                    const u = (data[i][0] - center) / spread;
                     A.push([]);
                     for (let j = 0; j <= degree; j++) {
-                        A[i].push(Chalkboard.real.pow(data[i][0], j));
+                        A[i].push(Chalkboard.real.pow(u, j));
                     }
                 }
-                const AT = Chalkboard.matr.transpose(A);
-                const B = Chalkboard.matr.init();
-                for (let i = 0; i < data.length; i++) {
-                    B.push([data[i][1]]);
+                const QR = Chalkboard.matr.QRdecomp(A);
+                let scale = 0;
+                for (let i = 0; i <= degree; i++) {
+                    if (Math.abs(QR.R[i][i]) > scale)
+                        scale = Math.abs(QR.R[i][i]);
                 }
-                const ATA = Chalkboard.matr.mul(AT, A);
-                const ATAI = Chalkboard.matr.invert(ATA);
-                const x = Chalkboard.matr.mul(Chalkboard.matr.mul(ATAI, AT), B);
                 const coeff = [];
-                for (let i = 0; i < x.length; i++) {
-                    coeff.push(x[i][0]);
+                for (let i = degree; i >= 0; i--) {
+                    if (Math.abs(QR.R[i][i]) <= data.length * Number.EPSILON * scale)
+                        throw new Error(`Chalkboard.stat.regression: Parameter "data" must contain at least degree + 1 distinct x-values for polynomial regression.`);
+                    let sum = 0;
+                    for (let k = 0; k < data.length; k++) {
+                        sum += QR.Q[k][i] * data[k][1];
+                    }
+                    for (let j = i + 1; j <= degree; j++) {
+                        sum -= QR.R[i][j] * coeff[j];
+                    }
+                    coeff[i] = sum / QR.R[i][i];
                 }
                 return Chalkboard.real.define((x) => {
-                    let result = coeff[0];
-                    result += coeff[1] * x;
-                    for (let i = 2; i <= degree; i++) {
-                        result += coeff[i] * Math.pow(x, i);
+                    const u = (x - center) / spread;
+                    let result = coeff[degree];
+                    for (let i = degree - 1; i >= 0; i--) {
+                        result = result * u + coeff[i];
                     }
                     return result;
                 });

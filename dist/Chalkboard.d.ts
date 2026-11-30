@@ -1,6 +1,6 @@
 /*!
- * Chalkboard v3.1.0 Ricci
- * Released on Monday, November 2, 2026
+ * Chalkboard v3.2.0 Fourier
+ * Released on Monday, November 30, 2026
  * Hundreds of functions for the manifestation and manipulation of mathematical structures and systems
  * Copyright (c) Zushah and contributors
  * SPDX-License-Identifier: MPL-2.0
@@ -29,6 +29,13 @@ type ChalkboardODE = {
     order: number;
     dimension: number;
     type: "single" | "system";
+};
+type ChalkboardPDE = {
+    rule: ((t: number, x: number, u: number, ux: number, uxx: number, ut?: number) => number) | ((t: number, x: number, u: number[], ux: number[], uxx: number[], ut?: number[]) => number[]) | ((t: number, x: number, y: number, u: number, ux: number, uy: number, uxx: number, uyy: number, uxy: number, ut?: number) => number) | ((t: number, x: number, y: number, u: number[], ux: number[], uy: number[], uxx: number[], uyy: number[], uxy: number[], ut?: number[]) => number[]);
+    order: number;
+    dimension: number;
+    components: number;
+    type: "pde";
 };
 type ChalkboardQuaternion = {
     a: number;
@@ -77,8 +84,8 @@ namespace Chalkboard {
     const PI: (coefficient?: number) => number;
     const REGISTER: (name: string, func: (...x: number[]) => number) => void;
     const REGISTRY: Record<string, (...x: number[]) => number>;
-    const VERSION: "3.1.0";
-    const VERSIONALIAS: "Ricci";
+    const VERSION: "3.2.0";
+    const VERSIONALIAS: "Fourier";
 }
 
 namespace Chalkboard {
@@ -315,6 +322,9 @@ namespace Chalkboard {
 
 namespace Chalkboard {
     namespace diff {
+        const advection: (velocity?: number | [number, number], dimension?: 1 | 2) => ChalkboardPDE;
+        const advectionDiffusion: (velocity?: number | [number, number], diffusivity?: number, dimension?: 1 | 2) => ChalkboardPDE;
+        const AllenCahn: (epsilon?: number, dimension?: 1 | 2) => ChalkboardPDE;
         const at: (sol: {
             t: number[];
             y: number[][];
@@ -322,6 +332,7 @@ namespace Chalkboard {
         const Bernoulli: (p: number | ((t: number) => number), q: number | ((t: number) => number), n: number) => ChalkboardODE;
         const BesselI: (nu?: number) => ChalkboardODE;
         const BesselJ: (nu?: number) => ChalkboardODE;
+        const Burgers: (viscosity?: number, dimension?: 1 | 2) => ChalkboardPDE;
         const closestIndex: (t: number[], target: number) => number;
         const component: (sol: {
             t: number[];
@@ -343,13 +354,22 @@ namespace Chalkboard {
             rmse: number;
         };
         const exponential: (k?: number) => ChalkboardODE;
+        const FisherKPP: (diffusivity?: number, rate?: number, dimension?: 1 | 2) => ChalkboardPDE;
+        const FitzHughNagumo: (diffusivity?: number, a?: number, b?: number, epsilon?: number, dimension?: 1 | 2) => ChalkboardPDE;
         const Gompertz: (a?: number, K?: number) => ChalkboardODE;
+        const GrayScott: (feed?: number, kill?: number, diffusivityU?: number, diffusivityV?: number, dimension?: 1 | 2) => ChalkboardPDE;
         const harmonic: (w?: number) => ChalkboardODE;
         const harmonicDamped: (w?: number, zeta?: number) => ChalkboardODE;
         const harmonicForced: (w: number, zeta: number, F: (t: number) => number) => ChalkboardODE;
-        const init: (rule: ((t: number, y: number) => number) | ((t: number, y: number, dy: number) => number) | ((t: number, y: number[]) => number[]), dimension?: number) => ChalkboardODE;
+        const heat: (diffusivity?: number, dimension?: 1 | 2) => ChalkboardPDE;
+        const init: (rule: ((t: number, y: number) => number) | ((t: number, y: number, dy: number) => number) | ((t: number, y: number[]) => number[]) | ChalkboardPDE["rule"], config?: number | {
+            dimension: 1 | 2;
+            order?: 0 | 1 | 2;
+            components?: number;
+        }) => ChalkboardODE | ChalkboardPDE;
         const Kepler2D: (mu?: number) => ChalkboardODE;
         const Kepler3D: (mu?: number) => ChalkboardODE;
+        const Laplace: (dimension?: 1 | 2) => ChalkboardPDE;
         const linear1: (a: ((t: number) => number) | number, b: ((t: number) => number) | number) => ChalkboardODE;
         const linear2: (a: ((t: number) => number) | number, b: ((t: number) => number) | number, c: ((t: number) => number) | number) => ChalkboardODE;
         const logistic: (r?: number, K?: number) => ChalkboardODE;
@@ -374,33 +394,73 @@ namespace Chalkboard {
             t: number[];
             y: number[][];
         }, i: number, j: number) => number[][];
+        const Poisson: (source?: number | ((x: number, y: number) => number), dimension?: 1 | 2) => ChalkboardPDE;
         const sample: (sol: {
             t: number[];
             y: number[][];
         }, times: number[]) => number[][];
+        const Schrodinger: (potential?: number | ((x: number, y: number) => number), nonlinearity?: number, dimension?: 1 | 2) => ChalkboardPDE;
         const separable: (f: (t: number) => number, g: (y: number) => number) => ChalkboardODE;
         const SEIR: (beta?: number, sigma?: number, gamma?: number) => ChalkboardODE;
+        const sineGordon: (dimension?: 1 | 2) => ChalkboardPDE;
         const SIR: (beta?: number, gamma?: number) => ChalkboardODE;
         const SIS: (beta?: number, gamma?: number) => ChalkboardODE;
-        const solve: (ode: ChalkboardODE, config: {
+        const snapshot: (sol: {
+            t: number[];
+            y: number[][];
+            grid: {
+                x: number[];
+                y?: number[];
+            };
+        }, time: number, component?: number) => number[] | number[][];
+        const solve: (diff: ChalkboardODE | ChalkboardPDE, config: {
             t0?: number;
-            t1: number;
+            t1?: number;
             h?: number;
             steps?: number;
-            y0: number | number[] | Record<string, any>;
-            method?: "euler" | "midpoint" | "heun" | "ralston" | "rk4";
+            y0?: number | number[] | Record<string, any> | ((x: number, y: number) => number | number[]);
+            method?: "euler" | "midpoint" | "heun" | "ralston" | "rk4" | "backwardeuler" | "cranknicolson" | "bdf2";
             returnObject?: boolean;
+            grid?: {
+                x: number[];
+                nx: number;
+                y?: number[];
+                ny?: number;
+            };
+            boundary?: "periodic" | {
+                left: "periodic" | number | number[] | ((t: number, y: number) => number | number[]) | {
+                    type: "dirichlet" | "neumann";
+                    value?: number | number[] | ((t: number, y: number) => number | number[]);
+                };
+                right: "periodic" | number | number[] | ((t: number, y: number) => number | number[]) | {
+                    type: "dirichlet" | "neumann";
+                    value?: number | number[] | ((t: number, y: number) => number | number[]);
+                };
+                bottom?: "periodic" | number | number[] | ((t: number, x: number) => number | number[]) | {
+                    type: "dirichlet" | "neumann";
+                    value?: number | number[] | ((t: number, x: number) => number | number[]);
+                };
+                top?: "periodic" | number | number[] | ((t: number, x: number) => number | number[]) | {
+                    type: "dirichlet" | "neumann";
+                    value?: number | number[] | ((t: number, x: number) => number | number[]);
+                };
+            };
+            frames?: number;
         }) => {
             t: number[];
             y: number[][];
             yObj?: {
                 [key: string]: number;
             }[];
+            grid?: {
+                x: number[];
+                y?: number[];
+            };
         };
-        const solveAdaptive: (ode: ChalkboardODE, config: {
+        const solveAdaptive: (diff: ChalkboardODE | ChalkboardPDE, config: {
             t0?: number;
             t1: number;
-            y0: number | number[] | Record<string, any>;
+            y0: number | number[] | Record<string, any> | ((x: number, y: number) => number | number[]);
             h0?: number;
             hMin?: number;
             hMax?: number;
@@ -408,17 +468,47 @@ namespace Chalkboard {
             atol?: number;
             maxSteps?: number;
             returnObject?: boolean;
+            grid?: {
+                x: number[];
+                nx: number;
+                y?: number[];
+                ny?: number;
+            };
+            boundary?: "periodic" | {
+                left: "periodic" | number | number[] | ((t: number, y: number) => number | number[]) | {
+                    type: "dirichlet" | "neumann";
+                    value?: number | number[] | ((t: number, y: number) => number | number[]);
+                };
+                right: "periodic" | number | number[] | ((t: number, y: number) => number | number[]) | {
+                    type: "dirichlet" | "neumann";
+                    value?: number | number[] | ((t: number, y: number) => number | number[]);
+                };
+                bottom?: "periodic" | number | number[] | ((t: number, x: number) => number | number[]) | {
+                    type: "dirichlet" | "neumann";
+                    value?: number | number[] | ((t: number, x: number) => number | number[]);
+                };
+                top?: "periodic" | number | number[] | ((t: number, x: number) => number | number[]) | {
+                    type: "dirichlet" | "neumann";
+                    value?: number | number[] | ((t: number, x: number) => number | number[]);
+                };
+            };
+            frames?: number;
         }) => {
             t: number[];
             y: number[][];
             yObj?: {
                 [key: string]: number;
             }[];
+            grid?: {
+                x: number[];
+                y?: number[];
+            };
         };
         const toScalarSeries: (sol: {
             t: number[];
             y: number[][];
         }) => number[];
+        const wave: (speed?: number, damping?: number, dimension?: 1 | 2) => ChalkboardPDE;
     }
 }
 
@@ -468,12 +558,12 @@ namespace Chalkboard {
         const absolute: (matr: ChalkboardMatrix) => ChalkboardMatrix;
         const add: (matr1: ChalkboardMatrix, matr2: ChalkboardMatrix) => ChalkboardMatrix;
         const addKronecker: (matr1: ChalkboardMatrix, matr2: ChalkboardMatrix) => ChalkboardMatrix;
-        const adjugate: (matr: ChalkboardMatrix, row: number, col: number) => ChalkboardMatrix;
+        const adjugate: (matr: ChalkboardMatrix) => ChalkboardMatrix;
         const Cholesky: (matr: ChalkboardMatrix) => {
             L: ChalkboardMatrix;
             U: ChalkboardMatrix;
         };
-        const cofactor: (matr: ChalkboardMatrix, row: number, col: number) => ChalkboardMatrix;
+        const cofactor: (matr: ChalkboardMatrix) => ChalkboardMatrix;
         const cols: (matr: ChalkboardMatrix) => number;
         const colspace: (matr: ChalkboardMatrix) => ChalkboardMatrix;
         const concat: (matr1: ChalkboardMatrix, matr2: ChalkboardMatrix, axis?: 0 | 1) => ChalkboardMatrix;
@@ -617,6 +707,9 @@ namespace Chalkboard {
             lineWidth: number;
             domain: [number, number];
             res: number;
+            colormap?: string | string[];
+            colorby?: "x" | "y" | "t" | "magnitude" | ((x: number, y: number) => number);
+            colorrange?: [number, number];
             context: CanvasRenderingContext2D;
         }) => number[][];
         const barplot: (arr: number[], bins: number[], config: {
@@ -628,6 +721,9 @@ namespace Chalkboard {
             lineWidth: number;
             context: CanvasRenderingContext2D;
         }) => number[][];
+        const colormap: (map: string | string[], value: number, range?: [number, number], alpha?: number) => string;
+        const colorpalette: (palette: string | string[], index: number, alpha?: number) => string;
+        const colorpaletteConfig: (palette: string | string[] | null, objects?: object[]) => void;
         const comp: (comp: ChalkboardComplex, config: {
             x: number;
             y: number;
@@ -644,6 +740,9 @@ namespace Chalkboard {
             lineWidth: number;
             domain: [number, number];
             res: number;
+            colormap?: string | string[];
+            colorby?: "x" | "y" | "t" | "magnitude" | ((x: number, y: number) => number);
+            colorrange?: [number, number];
             context: CanvasRenderingContext2D;
         }) => number[][];
         const correlation: (func1: ChalkboardFunction, func2: ChalkboardFunction, config: {
@@ -654,6 +753,9 @@ namespace Chalkboard {
             lineWidth: number;
             domain: [number, number];
             res: number;
+            colormap?: string | string[];
+            colorby?: "x" | "y" | "t" | "magnitude" | ((x: number, y: number) => number);
+            colorrange?: [number, number];
             context: CanvasRenderingContext2D;
         }) => number[][];
         const definition: (func: ChalkboardFunction, config: {
@@ -666,6 +768,9 @@ namespace Chalkboard {
             res: number;
             isInverse: boolean;
             isPolar: boolean;
+            colormap?: string | string[];
+            colorby?: "x" | "y" | "t" | "magnitude" | "both" | "argument" | ((x: number, y: number) => number);
+            colorrange?: [number, number];
             context: CanvasRenderingContext2D;
         }) => number[][];
         const dfdx: (func: ChalkboardFunction, config: {
@@ -677,6 +782,9 @@ namespace Chalkboard {
             domain: [number, number];
             res: number;
             isInverse: boolean;
+            colormap?: string | string[];
+            colorby?: "x" | "y" | "t" | "magnitude" | ((x: number, y: number) => number);
+            colorrange?: [number, number];
             context: CanvasRenderingContext2D;
         }) => number[][];
         const d2fdx2: (func: ChalkboardFunction, config: {
@@ -688,6 +796,9 @@ namespace Chalkboard {
             domain: [number, number];
             res: number;
             isInverse: boolean;
+            colormap?: string | string[];
+            colorby?: "x" | "y" | "t" | "magnitude" | ((x: number, y: number) => number);
+            colorrange?: [number, number];
             context: CanvasRenderingContext2D;
         }) => number[][];
         const field: (vectfield: ChalkboardFunction, config: {
@@ -698,6 +809,9 @@ namespace Chalkboard {
             lineWidth: number;
             domain: [[number, number], [number, number]];
             res: number;
+            colormap?: string | string[];
+            colorby?: "x" | "y" | "t" | "magnitude" | ((x: number, y: number) => number);
+            colorrange?: [number, number];
             context: CanvasRenderingContext2D;
         }) => number[][];
         const Fourier: (func: ChalkboardFunction, config: {
@@ -708,6 +822,9 @@ namespace Chalkboard {
             lineWidth: number;
             domain: [number, number];
             res: number;
+            colormap?: string | string[];
+            colorby?: "x" | "y" | "t" | "magnitude" | ((x: number, y: number) => number);
+            colorrange?: [number, number];
             context: CanvasRenderingContext2D;
         }) => number[][];
         const fxdx: (func: ChalkboardFunction, config: {
@@ -719,6 +836,9 @@ namespace Chalkboard {
             domain: [number, number];
             res: number;
             isInverse: boolean;
+            colormap?: string | string[];
+            colorby?: "x" | "y" | "t" | "magnitude" | ((x: number, y: number) => number);
+            colorrange?: [number, number];
             context: CanvasRenderingContext2D;
         }) => number[][];
         const Laplace: (func: ChalkboardFunction, config: {
@@ -729,6 +849,9 @@ namespace Chalkboard {
             lineWidth: number;
             domain: [number, number];
             res: number;
+            colormap?: string | string[];
+            colorby?: "x" | "y" | "t" | "magnitude" | ((x: number, y: number) => number);
+            colorrange?: [number, number];
             context: CanvasRenderingContext2D;
         }) => number[][];
         const lineplot: (arr: number[], bins: number[], config: {
@@ -737,6 +860,9 @@ namespace Chalkboard {
             size: number;
             strokeStyle: string;
             lineWidth: number;
+            colormap?: string | string[];
+            colorby?: "x" | "y" | "t" | "magnitude" | ((x: number, y: number) => number);
+            colorrange?: [number, number];
             context: CanvasRenderingContext2D;
         }) => number[][];
         const matr: (matr: ChalkboardMatrix, config: {
@@ -760,6 +886,29 @@ namespace Chalkboard {
             i?: number;
             j?: number;
             phase?: boolean;
+            colormap?: string | string[];
+            colorby?: "x" | "y" | "t" | "magnitude" | ((x: number, y: number) => number);
+            colorrange?: [number, number];
+            context?: CanvasRenderingContext2D;
+        }) => number[][];
+        const pde: (sol: {
+            t: number[];
+            y: number[][];
+            grid: {
+                x: number[];
+                y?: number[];
+            };
+        }, config?: {
+            x?: number;
+            y?: number;
+            size?: number;
+            strokeStyle?: string;
+            lineWidth?: number;
+            time?: number;
+            component?: number;
+            colormap?: string | string[];
+            colorby?: "x" | "y" | "t" | "magnitude" | ((x: number, y: number) => number);
+            colorrange?: [number, number];
             context?: CanvasRenderingContext2D;
         }) => number[][];
         const rOplane: (config: {
@@ -776,6 +925,9 @@ namespace Chalkboard {
             size: number;
             fillStyle: string;
             lineWidth: number;
+            colormap?: string | string[];
+            colorby?: "x" | "y" | "t" | "magnitude" | ((x: number, y: number) => number);
+            colorrange?: [number, number];
             context: CanvasRenderingContext2D;
         }) => number[][];
         const Taylor: (func: ChalkboardFunction, n: 0 | 1 | 2, a: number, config: {
@@ -786,6 +938,9 @@ namespace Chalkboard {
             lineWidth: number;
             domain: [number, number];
             res: number;
+            colormap?: string | string[];
+            colorby?: "x" | "y" | "t" | "magnitude" | ((x: number, y: number) => number);
+            colorrange?: [number, number];
             context: CanvasRenderingContext2D;
         }) => number[][];
         const vect: (vect: ChalkboardVector, config: {

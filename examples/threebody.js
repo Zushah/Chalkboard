@@ -1,5 +1,5 @@
 /*
- * Chalkboard v3.1.0 Ricci - Three-Body Problem Example
+ * Chalkboard v3.2.0 Fourier - Three-Body Problem Example
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -49,7 +49,7 @@ const duration = 5;
 const fps = 60;
 const simulationSpeed = 0.25;
 const scale = Math.min(canvas.width, canvas.height) / 3;
-const colors = ["rgb(255, 100, 100)", "rgb(100, 255, 100)", "rgb(100, 100, 255)"];
+const colors = [0, 1, 2].map((i) => cb.plot.colorpalette("tab10", i)); // The first three colors of the "tab10" color palette
 
 const simulate = () => {
     // Generate random initial conditions between -1 and 1

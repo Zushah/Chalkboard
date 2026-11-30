@@ -1,5 +1,5 @@
 /*
- * Chalkboard v3.1.0 Ricci - Plotting Namespace
+ * Chalkboard v3.2.0 Fourier - Plotting Namespace
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -180,7 +180,7 @@ namespace Chalkboard {
         const $interpolate = (stops: [number, number, number][], value: number, range: [number, number]): [number, number, number] => {
             const n = stops.length;
             let s = range[0] === range[1] ? 0 : (value - range[0]) / (range[1] - range[0]);
-            s = Math.min(1, Math.max(0, s));
+            s = Chalkboard.numb.constrain(s, [0, 1]);
             const p = s * (n - 1), i = Math.min(Math.floor(p), n - 2), f = p - i;
             return [
                 Math.round(stops[i][0] + f * (stops[i + 1][0] - stops[i][0])),
@@ -204,13 +204,8 @@ namespace Chalkboard {
             const stops = $stops(colormap, caller, 'Property "config.colormap"');
             let range = colorrange;
             if (range === undefined) {
-                let lo = Infinity, hi = -Infinity;
-                for (let k = 0; k < values.length; k++) {
-                    if (!Number.isFinite(values[k])) continue;
-                    lo = Math.min(lo, values[k]);
-                    hi = Math.max(hi, values[k]);
-                }
-                range = lo <= hi ? [lo, hi] : [0, 1];
+                const finite = values.filter((value) => Number.isFinite(value));
+                range = finite.length > 0 ? [Chalkboard.stat.min(finite), Chalkboard.stat.max(finite)] : [0, 1];
             }
             const bounds = range;
             return (value: number): string => $format($interpolate(stops, value, bounds), 1);
@@ -226,7 +221,7 @@ namespace Chalkboard {
             if (by === "x") return (x: number) => x;
             if (by === "y") return (x: number, y: number) => y;
             if (by === "t") return (x: number, y: number, t: number) => t;
-            if (by === "magnitude") return (x: number, y: number, t: number, magnitude?: number) => magnitude ?? Math.hypot(x, y);
+            if (by === "magnitude") return (x: number, y: number, t: number, magnitude?: number) => magnitude ?? (Number.isNaN(x) || Number.isNaN(y) ? NaN : Chalkboard.real.sqrt(x * x + y * y));
             const f = by as (x: number, y: number) => number;
             return (x: number, y: number) => f(x, y);
         };
@@ -718,33 +713,32 @@ namespace Chalkboard {
                 }
             } else if (func.field === "comp") {
                 const f = func.rule as [(a: number, b: number) => number, (a: number, b: number) => number];
-                const tiles: [number, number, number, number][] = [];
-                let lo = Infinity, hi = -Infinity;
+                const tau = Chalkboard.PI(2), halfPi = Chalkboard.PI(0.5);
+                const tiles: [number, number, ChalkboardComplex | null, number][] = [];
+                const magnitudes: number[] = [];
                 for (let i = xydomain[0][0] / _config.size; i <= xydomain[0][1] / _config.size; i += _config.res) {
                     for (let j = xydomain[1][0] / _config.size; j <= xydomain[1][1] / _config.size; j += _config.res) {
                         const a = f[0](i * _config.size, -j * _config.size), b = f[1](i * _config.size, -j * _config.size);
-                        tiles.push([i, j, a, b]);
-                        const magnitude = Math.hypot(a, b);
-                        if (Number.isFinite(magnitude)) {
-                            lo = Math.min(lo, magnitude);
-                            hi = Math.max(hi, magnitude);
-                        }
+                        const z = Number.isFinite(a) && Number.isFinite(b) ? Chalkboard.comp.init(a, b) : null;
+                        const magnitude = z === null ? NaN : Chalkboard.comp.mag(z);
+                        tiles.push([i, j, z, magnitude]);
+                        if (Number.isFinite(magnitude)) magnitudes.push(magnitude);
                         data.push([f[0](i, -j), f[1](i, -j)]);
                     }
                 }
-                const range: [number, number] = colorrange ?? (lo <= hi ? [lo, hi] : [0, 1]);
+                const range: [number, number] = colorrange ?? (magnitudes.length > 0 ? [Chalkboard.stat.min(magnitudes), Chalkboard.stat.max(magnitudes)] : [0, 1]);
                 for (let k = 0; k < tiles.length; k++) {
-                    const i = tiles[k][0], j = tiles[k][1], a = tiles[k][2], b = tiles[k][3];
-                    if (!Number.isFinite(a) || !Number.isFinite(b)) {
+                    const i = tiles[k][0], j = tiles[k][1], z = tiles[k][2], magnitude = tiles[k][3];
+                    if (z === null) {
                         _config.context.fillStyle = "rgb(255, 255, 255)";
                     } else if (complex === "magnitude") {
-                        _config.context.fillStyle = $format($interpolate(stops!, Math.hypot(a, b), range), 1);
-                    } else if (a === 0 && b === 0) {
+                        _config.context.fillStyle = $format($interpolate(stops!, magnitude, range), 1);
+                    } else if (z.a === 0 && z.b === 0) {
                         _config.context.fillStyle = "rgb(0, 0, 0)";
                     } else {
-                        const rgb = $interpolate(stops!, ((Math.atan2(b, a) / (2 * Math.PI)) % 1 + 1) % 1, [0, 1]);
+                        const rgb = $interpolate(stops!, ((Chalkboard.comp.arg(z) / tau) % 1 + 1) % 1, [0, 1]);
                         if (complex === "both") {
-                            const L = (2 / Math.PI) * Math.atan(Math.hypot(a, b));
+                            const L = Chalkboard.trig.arctan(magnitude) / halfPi;
                             for (let c = 0; c < 3; c++) rgb[c] = L < 0.5 ? Math.round(rgb[c] * 2 * L) : Math.round(rgb[c] + (255 - rgb[c]) * (2 * L - 1));
                         }
                         _config.context.fillStyle = $format(rgb, 1);
@@ -952,7 +946,7 @@ namespace Chalkboard {
             for (let i = _config.domain[0][0] / _config.size; i <= _config.domain[0][1] / _config.size; i += _config.res) {
                 for (let j = _config.domain[1][0] / _config.size; j <= _config.domain[1][1] / _config.size; j += _config.res) {
                     const v = Chalkboard.vect.fromField(vectfield, Chalkboard.vect.init(i, -j)) as { x: number, y: number, z?: number, w?: number };
-                    if (by) values.push(by(i, -j, arrows.length, Math.hypot(v.x, v.y)));
+                    if (by) values.push(by(i, -j, arrows.length, Chalkboard.vect.mag(v)));
                     arrows.push([i, j, v.x, v.y]);
                     data.push([i + v.x, j - v.y]);
                 }
@@ -1477,15 +1471,8 @@ namespace Chalkboard {
             const stops = $stops(_config.colormap ?? "viridis", "Chalkboard.plot.pde", 'Property "config.colormap"');
             let range = $range(_config.colorrange, "Chalkboard.plot.pde");
             if (range === undefined) {
-                let lo = Infinity, hi = -Infinity;
-                for (let j = 0; j < U.length; j++) {
-                    for (let i = 0; i < U[j].length; i++) {
-                        if (!Number.isFinite(U[j][i])) continue;
-                        lo = Math.min(lo, U[j][i]);
-                        hi = Math.max(hi, U[j][i]);
-                    }
-                }
-                range = lo <= hi ? [lo, hi] : [0, 1];
+                const finite = U.flat().filter((value) => Number.isFinite(value));
+                range = finite.length > 0 ? [Chalkboard.stat.min(finite), Chalkboard.stat.max(finite)] : [0, 1];
             }
             const hx = (x[1] - x[0]) / _config.size, hy = (y[1] - y[0]) / _config.size;
             _config.context.save();

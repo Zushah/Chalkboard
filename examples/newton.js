@@ -1,5 +1,5 @@
 /*
- * Chalkboard v3.1.0 Ricci - Newton's Method Example
+ * Chalkboard v3.2.0 Fourier - Newton's Method Example
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -15,6 +15,9 @@ canvas.height = window.innerHeight;
 const cb = Chalkboard;
 
 const main = () => {
+    // Color the plotted functions with the Chart.js color palette, starting from its first color again on every click
+    cb.plot.colorpaletteConfig("chartjs");
+
     // Random fourth-degree polynomial
     const f = cb.real.randomPolynomial(4, -3, 3);
 
@@ -28,14 +31,14 @@ const main = () => {
     cb.plot.xyplane({ lineWidth: 2 });
 
     // Draw the polynomial
-    cb.plot.definition(f, { strokeStyle: "rgb(100, 100, 255)", lineWidth: 4 });
+    cb.plot.definition(f, { lineWidth: 5 });
     
     // Draw the solution and the tangent line if the solution is correct
     ctx.fillStyle = "rgb(0, 0, 0)";
     ctx.font = "50px Times New Roman";
     if (cb.real.val(f, root).toFixed(1) == 0) {
         ctx.fillText("A possible root is at x = " + root.toFixed(2), 20, 70);
-        cb.plot.definition(y, { strokeStyle: "rgb(255, 100, 100)", lineWidth: 4 });
+        cb.plot.definition(y, { lineWidth: 5 });
         ctx.save();
         ctx.translate(canvas.width / 2, canvas.height / 2);
         ctx.beginPath();

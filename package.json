@@ -1,6 +1,6 @@
 {
   "name": "@zushah/chalkboard",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "Hundreds of functions for the manifestation and manipulation of mathematical structures and systems.",
   "main": "./dist/Chalkboard.mjs",
   "types": "./dist/Chalkboard.d.ts",
@@ -29,7 +29,7 @@
     "docs": "python ./scripts/build_docs.py"
   },
   "devDependencies": {
-    "terser": "5.51.2",
+    "terser": "5.51.4",
     "typescript": "7.0.2"
   },
   "repository": {

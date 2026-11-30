@@ -1,6 +1,6 @@
 /*
- * Chalkboard v3.1.0 Ricci
- * Released on Monday, November 2, 2026
+ * Chalkboard v3.2.0 Fourier
+ * Released on Monday, November 30, 2026
  * Hundreds of functions for the manifestation and manipulation of mathematical structures and systems
  * Copyright (c) Zushah and contributors
  * SPDX-License-Identifier: MPL-2.0
@@ -365,19 +365,19 @@ namespace Chalkboard {
 
     /**
      * The version of Chalkboard.
-     * @type {"3.1.0"}
+     * @type {"3.2.0"}
      * @example
-     * // Returns "3.1.0"
+     * // Returns "3.2.0"
      * const version = Chalkboard.VERSION;
      */
-    export const VERSION: "3.1.0" = "3.1.0";
+    export const VERSION: "3.2.0" = "3.2.0";
 
     /**
      * The alias of the version of Chalkboard.
-     * @type {"Ricci"}
+     * @type {"Fourier"}
      * @example
-     * // Returns "Ricci"
+     * // Returns "Fourier"
      * const versionalias = Chalkboard.VERSIONALIAS;
      */
-    export const VERSIONALIAS: "Ricci" = "Ricci";
+    export const VERSIONALIAS: "Fourier" = "Fourier";
 }

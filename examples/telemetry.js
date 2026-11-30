@@ -1,5 +1,5 @@
 /*
- * Chalkboard v3.1.0 Ricci - Telemetry Dashboard Example
+ * Chalkboard v3.2.0 Fourier - Telemetry Dashboard Example
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -14,29 +14,27 @@ canvas.height = window.innerHeight;
 // Initialize Chalkboard
 const cb = Chalkboard;
 
-// Setup for graph
-const marginTop = 120;
+// Setup for the graph
+const marginTop = 180;
 const marginBottom = 60;
 const marginLeft = 80;
-const marginRight = 60;
+const marginRight = 40;
 const plotWidth = canvas.width - marginLeft - marginRight;
 const plotHeight = canvas.height - marginTop - marginBottom;
 
-// Setup for data stream and analysis
+// Setup for the data stream, a random walk with occasional sudden jumps
 const windowSize = 10;
 const visiblePoints = Math.floor(plotWidth / 8);
 const maxPoints = visiblePoints + windowSize;
-const outliers = [false];
-const data = [0];
-for (let i = 1; i < maxPoints; i++) {
+const nextStep = () => {
     let step = (Math.random() - 0.5) * 5;
     if (Math.random() < 0.03) step *= 8;
-    data.push(data[i - 1] + step);
-}
-const initialZ = cb.stat.zscored(data);
-for (let i = 1; i < maxPoints; i++) outliers.push(Math.abs(initialZ[i]) > 2.5);
+    return step;
+};
+const data = [0];
+for (let i = 1; i < maxPoints; i++) data.push(data[i - 1] + nextStep());
 
-// Track absolute time/steps for the axis labels
+// Track the absolute number of steps for the axis labels
 let globalStep = maxPoints;
 
 // Variables for smooth auto-scaling
@@ -44,177 +42,133 @@ let currentMin = cb.stat.min(data);
 let currentMax = cb.stat.max(data);
 let tickCounter = 0;
 
+// The moving average and the trendline are drawn with two colors of the Okabe-Ito color palette
+const averageColor = cb.plot.colorpalette("okabeito", 1);
+const trendColor = cb.plot.colorpalette("okabeito", 3);
+
+// Each data point is colored by how far it is from the moving average (as a z-score), with a custom color map from blue (below) through black to red (above)
+const deviationColors = ["rgb(100, 100, 255)", "rgb(0, 0, 0)", "rgb(255, 100, 100)"];
+
 const main = () => {
-    // Update the data stream
+    // Update the data stream, shifting the oldest value out
     if (tickCounter % 3 === 0) {
-        let step = (Math.random() - 0.5) * 5;
-        if (Math.random() < 0.03) step *= 8; 
-        
-        const newVal = data[data.length - 1] + step;
-        data.push(newVal);
-
-        // Determine outliers based on the current mean and deviation
-        const mean = cb.stat.mean(data);
-        const dev = cb.stat.deviation(data);
-        const z = dev === 0 ? 0 : (newVal - mean) / dev;
-        outliers.push(Math.abs(z) > 2.5);
-
-        // Shift old data out of the buffer
-        data.shift(); 
-        outliers.shift();
-        
+        data.push(data[data.length - 1] + nextStep());
+        data.shift();
         globalStep++;
     }
     tickCounter++;
 
-    // Perform statistical analysis
-    const smoothed = cb.stat.meanMoving(data, windowSize);
-    const mean = cb.stat.mean(data);
-    const dev = cb.stat.deviation(data);
+    // Perform statistical analysis on the visible data
+    const visibleData = data.slice(windowSize);
+    const smoothed = cb.stat.meanMoving(data, windowSize); // smoothed[k] is the average of data[k] to data[k + windowSize - 1]
+    const residuals = visibleData.map((value, i) => value - smoothed[i + 1]); // Distance of each visible point from its moving average
+    const z = cb.stat.zscored(residuals);
+    const mean = cb.stat.mean(visibleData);
+    const dev = cb.stat.deviation(visibleData);
     const latestValue = data[data.length - 1];
+    const trend = cb.stat.regression(visibleData.map((value, i) => [i, value]), "polynomial", 4); // 4th-degree polynomial trendline
 
     // Smooth auto-scaling
-    const visibleData = data.slice(windowSize);
     const targetMin = cb.stat.min(visibleData) - 10;
     const targetMax = cb.stat.max(visibleData) + 10;
     currentMin += (targetMin - currentMin) * 0.05;
     currentMax += (targetMax - currentMax) * 0.05;
-    const range = currentMax - currentMin;
 
-    // Helpers to map data values to screen coordinates
-    const mapX = (index) => cb.numb.map(index, [windowSize, windowSize + visiblePoints - 1], [marginLeft, marginLeft + plotWidth]);
-    const mapY = (val) => cb.numb.map(val, [currentMin, currentMax], [marginTop, marginTop + plotHeight]);
+    // Helpers to map a visible point's position (0 is the oldest one) and value to screen coordinates, with larger values higher up
+    const mapX = (i) => cb.numb.map(i, [0, visiblePoints - 1], [marginLeft, marginLeft + plotWidth]);
+    const mapY = (value) => marginTop + plotHeight - cb.numb.map(value, [currentMin, currentMax], [0, plotHeight]);
 
-    // Draw background
-    ctx.fillStyle = "rgb(15, 15, 20)";
+    // Draw the background and the grid
+    ctx.fillStyle = "white";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "rgb(25, 25, 30)";
-    ctx.fillRect(marginLeft, marginTop, plotWidth, plotHeight);
-    
-    // Draw dynamic grid
+    ctx.strokeStyle = "rgb(220, 220, 220)";
     ctx.lineWidth = 1;
-    ctx.font = "14px monospace";
-    ctx.textAlign = "right";
-    ctx.textBaseline = "middle";
-    ctx.beginPath();
+    ctx.fillStyle = "black";
+    ctx.font = "16px Times New Roman";
     for (let i = 0; i <= 4; i++) {
-        const y = marginTop + (i / 4) * plotHeight;
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+        const y = marginTop + (i / 4) * plotHeight, x = marginLeft + (i / 4) * plotWidth;
+        ctx.beginPath();
         ctx.moveTo(marginLeft, y);
         ctx.lineTo(marginLeft + plotWidth, y);
-        const val = currentMax - (i / 4) * range;
-        ctx.fillStyle = "rgba(255, 255, 255, 0.5)";
-        ctx.fillText(val.toFixed(1), marginLeft - 10, y);
-    }
-    ctx.stroke();
-    ctx.textAlign = "center";
-    ctx.textBaseline = "top";
-    ctx.beginPath();
-    for (let i = 0; i <= 4; i++) {
-        const x = marginLeft + (i / 4) * plotWidth;
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
         ctx.moveTo(x, marginTop);
         ctx.lineTo(x, marginTop + plotHeight);
-        const val = (globalStep - visiblePoints) + (i / 4) * visiblePoints;
-        ctx.fillStyle = "rgba(255, 255, 255, 0.5)";
-        ctx.fillText(Math.floor(val).toString(), x, marginTop + plotHeight + 10);
+        ctx.stroke();
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillText((currentMax - (i / 4) * (currentMax - currentMin)).toFixed(1), marginLeft - 10, y);
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText(Math.floor(globalStep - visiblePoints + (i / 4) * visiblePoints).toString(), x, marginTop + plotHeight + 10);
     }
-    ctx.stroke();
+    ctx.strokeStyle = "black";
+    ctx.strokeRect(marginLeft, marginTop, plotWidth, plotHeight);
 
-    // Begin data stream graph
+    // Begin the data stream graph
     ctx.save();
     ctx.beginPath();
     ctx.rect(marginLeft, marginTop, plotWidth, plotHeight);
     ctx.clip();
 
-    // Draw trendline using a 4th-degree polynomial regression
-    const midStart = windowSize + Math.floor(visiblePoints * 0.3);
-    const midEnd = windowSize + Math.floor(visiblePoints * 0.7);
-    const subset = [];
-    for (let i = midStart; i <= midEnd; i++) subset.push([mapX(i), data[i]]);
-    const f = cb.stat.regression(subset, "polynomial", 4);
-    ctx.strokeStyle = "rgb(255, 200, 50)";
+    // Draw the trendline
+    ctx.strokeStyle = trendColor;
     ctx.lineWidth = 3;
-    ctx.setLineDash([5, 5]);
+    ctx.setLineDash([8, 8]);
     ctx.beginPath();
-    for (let x = mapX(midStart); x <= mapX(midEnd); x += 2) {
-        const yVal = f.rule(x);
-        if (x === mapX(midStart)) ctx.moveTo(x, mapY(yVal));
-        else ctx.lineTo(x, mapY(yVal));
+    for (let i = 0; i < visiblePoints; i++) {
+        if (i === 0) ctx.moveTo(mapX(i), mapY(trend.rule(i)));
+        else ctx.lineTo(mapX(i), mapY(trend.rule(i)));
     }
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Draw raw data stream
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.3)";
-    ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
+    // Draw the raw data stream
+    ctx.strokeStyle = "rgb(180, 180, 180)";
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    for (let i = 0; i < data.length; i++) {
-        const px = mapX(i), py = mapY(data[i]);
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
+    for (let i = 0; i < visiblePoints; i++) {
+        if (i === 0) ctx.moveTo(mapX(i), mapY(visibleData[i]));
+        else ctx.lineTo(mapX(i), mapY(visibleData[i]));
     }
     ctx.stroke();
-    for (let i = 0; i < data.length; i++) {
-        ctx.beginPath();
-        ctx.arc(mapX(i), mapY(data[i]), 2, 0, Math.PI * 2);
-        ctx.fill();
-    }
 
-    // Draw moving average of data stream
-    ctx.strokeStyle = "rgba(100, 220, 255, 0.9)";
+    // Draw the moving average
+    ctx.strokeStyle = averageColor;
     ctx.lineWidth = 4;
     ctx.beginPath();
-    for (let i = 0; i < smoothed.length; i++) {
-        const xIndex = i + windowSize - 1; 
-        if (i === 0) ctx.moveTo(mapX(xIndex), mapY(smoothed[i]));
-        else ctx.lineTo(mapX(xIndex), mapY(smoothed[i]));
+    for (let i = 0; i < visiblePoints; i++) {
+        if (i === 0) ctx.moveTo(mapX(i), mapY(smoothed[i + 1]));
+        else ctx.lineTo(mapX(i), mapY(smoothed[i + 1]));
     }
     ctx.stroke();
 
-    // Highlight outliers
-    for (let i = 0; i < data.length; i++) {
-        if (outliers[i]) { 
-            const px = mapX(i), py = mapY(data[i]);
-            ctx.fillStyle = "rgba(255, 80, 80, 0.3)";
+    // Draw the data points colored by their z-scores, and circle the outliers (more than 2.5 standard deviations from the moving average)
+    for (let i = 0; i < visiblePoints; i++) {
+        const px = mapX(i), py = mapY(visibleData[i]);
+        ctx.fillStyle = cb.plot.colormap(deviationColors, z[i], [-2.5, 2.5]);
+        ctx.beginPath();
+        ctx.arc(px, py, 3, 0, cb.PI(2));
+        ctx.fill();
+        if (Math.abs(z[i]) > 2.5) {
+            ctx.strokeStyle = ctx.fillStyle;
+            ctx.lineWidth = 2;
             ctx.beginPath();
-            ctx.arc(px, py, 12, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = "rgb(255, 80, 80)";
-            ctx.beginPath();
-            ctx.arc(px, py, 4, 0, Math.PI * 2);
-            ctx.fill();
+            ctx.arc(px, py, 10, 0, cb.PI(2));
+            ctx.stroke();
         }
     }
 
-    // End data stream graph
+    // End the data stream graph
     ctx.restore();
 
-    // Draw the HUD
-    ctx.fillStyle = "white";
+    // Show the statistics and a legend
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
-    ctx.font = "bold 36px monospace";
-    const drawMetric = (label, value, xOffset) => {
-        ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
-        ctx.fillRect(marginLeft + xOffset, 30, 220, 70);
-        ctx.fillStyle = "rgba(255, 255, 255, 0.5)";
-        ctx.font = "14px monospace";
-        ctx.fillText(label, marginLeft + xOffset + 15, 55);
-        ctx.fillStyle = "white";
-        ctx.font = "bold 24px monospace";
-        ctx.fillText(value, marginLeft + xOffset + 15, 85);
-    };
-    drawMetric("LATEST VALUE", latestValue.toFixed(3), 0);
-    drawMetric("GLOBAL MEAN", mean.toFixed(3), 240);
-    drawMetric("GLOBAL STANDARD DEVIATION", dev.toFixed(3), 480);
-    drawMetric("LOCAL MIN / MAX", `${(targetMin + 10).toFixed(1)} / ${(targetMax - 10).toFixed(1)}`, 720);
-
-    // Borders
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(marginLeft, marginTop, plotWidth, plotHeight);
+    ctx.fillStyle = "black";
+    ctx.font = "40px Times New Roman";
+    ctx.fillText("Latest value = " + latestValue.toFixed(3), 20, 55);
+    ctx.font = "24px Times New Roman";
+    ctx.fillText("Mean = " + mean.toFixed(3) + ", standard deviation = " + dev.toFixed(3), 20, 95);
+    ctx.fillText("Minimum = " + (targetMin + 10).toFixed(1) + ", maximum = " + (targetMax - 10).toFixed(1), 20, 135);
 
     window.requestAnimationFrame(main);
 };

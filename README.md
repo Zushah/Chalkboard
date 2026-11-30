@@ -1,7 +1,7 @@
 <p align="center"><a href="https://github.com/Zushah/Chalkboard"><img src="https://raw.githubusercontent.com/Zushah/Chalkboard/main/assets/logo.png" width="50%"></a></p>
 <p align="center">
-    <a href="https://github.com/Zushah/Chalkboard/releases/tag/v3.1.0"><img src="https://img.shields.io/badge/release-v3.1.0_Ricci-327dc8?logo=github&logoColor=white" alt="Latest release is v3.1.0 Ricci"></a>
-    <a href="https://raw.githubusercontent.com/Zushah/Chalkboard/v3.1.0/dist/Chalkboard.js"><img src="https://img.shields.io/badge/bundle-422.2_kB-327dc8?logo=javascript&logoColor=white" alt="422.2 kilobytes minified bundle size"></a>
+    <a href="https://github.com/Zushah/Chalkboard/releases/tag/v3.2.0"><img src="https://img.shields.io/badge/release-v3.2.0_Fourier-327dc8?logo=github&logoColor=white" alt="Latest release is v3.2.0 Fourier"></a>
+    <a href="https://raw.githubusercontent.com/Zushah/Chalkboard/v3.2.0/dist/Chalkboard.js"><img src="https://img.shields.io/badge/bundle-460.5_kB-327dc8?logo=javascript&logoColor=white" alt="460.5 kilobytes minified bundle size"></a>
     <a href="https://www.npmjs.com/package/@zushah/chalkboard"><img src="https://img.shields.io/npm/dm/%40zushah/chalkboard?color=327dc8&logo=npm&logoColor=white" alt="npm downloads per month"></a>
     <a href="https://www.jsdelivr.com/package/gh/Zushah/Chalkboard"><img src="https://img.shields.io/jsdelivr/gh/hm/Zushah/Chalkboard?color=327dc8&logo=jsdelivr&logoColor=white" alt="jsDelivr requests per month"></a>
     <a href="https://github.com/Zushah/Chalkboard/blob/main/LICENSE.md"><img src="https://img.shields.io/badge/license-MPL--2.0-327dc8?logo=gitbook&logoColor=white" alt="Mozilla Public License 2.0"></a>
@@ -25,27 +25,27 @@ It is all organized in coherent namespaces rather than isolated utilities, provi
 ## Installation
 
 ```bash
-npm install @zushah/chalkboard
+npm install @zushah/chalkboard@3.2.0
 ```
 or
 ```html
-<script src="https://cdn.jsdelivr.net/gh/Zushah/Chalkboard@3.1.0/dist/Chalkboard.min.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/Zushah/Chalkboard@3.2.0/dist/Chalkboard.min.js"></script>
 ```
 
 ## Documentation
 
 The comprehensive Chalkboard documentation can be found [here](https://zushah.github.io/Chalkboard).
 
-Chalkboard has 700 functions across fifteen namespaces:
+Chalkboard has 718 functions across fifteen namespaces:
 - `abal` - Abstract algebra on sets (finite, infinite, and canonical ones like ℕ, ℤ, ℚ, ℝ, ℂ, Sₙ, Aₙ, Dₙ, and GLₙ), monoids, groups, rings, fields, and their extensions, along with morphisms, kernels, images, cosets, quotients, ideals, and Cayley tables.
 - `bool` - Boolean algebra with twelve logical operators, a parser that simplifies and evaluates expressions, truth tables, Karnaugh maps, prime implicants, minimization, and conversion to conjunctive and disjunctive normal forms.
 - `calc` - Numerical calculus on real and complex functions, curves, surfaces, and vector fields, from derivatives, gradients, divergence, and curl to arc lengths, line, surface, flux, and contour integrals, limits, Taylor series, Newton's method, and Fourier, Laplace, and fast Fourier transforms.
 - `comp` - Complex numbers and complex-valued functions with arithmetic, polar forms, powers, roots, exponentials, logarithms, and trigonometric functions, plus a parser that expands, simplifies, and evaluates complex expressions.
-- `diff` - Ordinary differential equations (single or systems) solved with five fixed-step methods or the adaptive Dormand–Prince method, with ready-made models ranging from oscillators and pendulums to Kepler orbits, Lorenz attractors, and SIR epidemics.
+- `diff` - Ordinary and partial differential equations (on 1D or 2D grids with boundary conditions) solved with explicit, implicit, or adaptive methods, with built-in models from oscillators and attractors to heat and wave equations.
 - `geom` - Plane and solid geometry with areas, perimeters, and volumes of common shapes, distances and midpoints, Pythagorean triples, and Euler characteristics.
 - `matr` - Matrices of any size with Kronecker and Hadamard products, determinants, permanents, inverses, dominant eigenpairs, LU, QR, and Cholesky decompositions, Gaussian elimination, linear solvers, fundamental subspaces, and special matrices like rotation, Hilbert, and Lehmer matrices.
 - `numb` - Number theory and numerical utilities with primes, divisors, factorizations, gcd and lcm, Euler's totient, Fibonacci numbers, combinatorics, random distributions, base conversions, and unit conversions.
-- `plot` - Canvas plotting of real functions, complex functions (with domain coloring), derivatives, integrals, transforms, Taylor series, vector fields, matrices, ODE solutions and phase portraits, and statistical bar, line, and scatter plots.
+- `plot` - Canvas plotting of real and complex functions, derivatives, integrals, transforms, Taylor series, vector fields, matrices, ODE and PDE solutions, and statistical plots, colored with color maps or palettes.
 - `quat` - Quaternions with arithmetic, conjugates, inverses, and normalization, axis-angle construction for rotating 3D vectors, and conversions to 4x4 real matrices, vectors, and arrays.
 - `real` - Real-valued functions of every form (scalar functions, curves, surfaces, and vector fields) with function arithmetic and composition, special functions like the gamma and error functions, and a parser that expands, simplifies, evaluates, and renders expressions as LaTeX.
 - `stat` - Statistics on arrays covering descriptive measures, moments, quantiles, cumulative operations, correlation and covariance, regression models, chi-squared tests, confidence intervals, interpolation, and resampling.
@@ -64,12 +64,13 @@ There are also nine root members, which are:
 - `VERSION` - The installed version of Chalkboard
 - `VERSIONALIAS` - The alias of the installed version of Chalkboard
 
-Lastly, Chalkboard has eleven data types (also known as Chalkboard objects):
+Lastly, Chalkboard has twelve data types (also known as Chalkboard objects):
 - `ChalkboardComplex` - Complex numbers
 - `ChalkboardFunction` - Mathematical functions
 - `ChalkboardMatrix` - Matrices
 - `ChalkboardMorphism` - Morphisms
 - `ChalkboardODE` - Ordinary differential equations
+- `ChalkboardPDE` - Partial differential equations
 - `ChalkboardQuaternion` - Quaternions
 - `ChalkboardSet` - Sets
 - `ChalkboardStructure` - Algebraic structures
@@ -124,20 +125,21 @@ const sol = cb.diff.solveAdaptive(f, { t0: 0, t1: 2, y0: { y0: 1, dy0: 0 }, h0: 
 const samples = cb.diff.sample(sol, [0, 0.25, 0.5, 0.75, 1.0]); // Samples solution at specified times
 const phase = cb.diff.phase(sol, 0, 1); // Produces (y, dy) pairs for a phase plot
 const err = cb.diff.error(sol, f, "LInfinity"); // Computes residual error (infinity norm) of the solution
-cb.plot.ode(sol, { phase: true, i: 0, j: 1 }); // Plots the phase portrait (y vs dy) on the canvas
+cb.plot.ode(sol, { phase: true, i: 0, j: 1, colormap: "viridis" }); // Plots the phase portrait (y vs dy) on the canvas, colored by time with the viridis color map
 
 const primes = cb.numb.primeArr(0, 100); // Array of prime numbers between 0 and 100
 const midPrime = cb.stat.median(primes); // Median number in the primes array
-cb.plot.barplot(primes, cb.stat.array(0, 100, 11), {size: 5, strokeStyle: "black", fillStyle: "blue"}); // Barplot of the primes array with a bin size of 10, a scale of 2, a stroke color of black, and a fill color of blue
+cb.plot.colorpaletteConfig("tab10"); // Plots without explicit colors use the colors of the tab10 color palette
+cb.plot.barplot(primes, cb.stat.array(0, 100, 11), { size: 5 }); // Barplot of the primes array in bins of width 10, scaled by 5, colored with the palette's first color
 
 const z = cb.comp.init(1, 1); // z = 1 + i
 const zsqsqrt = cb.comp.sqrt(cb.comp.sq(z)); // The square root of z squared equals z
 const f = cb.comp.define((z) => cb.comp.add(cb.comp.sq(z), 1)); // f(z) = z^2 + 1
-cb.plot.definition(f); // Plots the domain coloring of f
+cb.plot.definition(f); // Plots the domain coloring of f, with hue for its argument and lightness for its magnitude
 
 const r = cb.real.define((t) => cb.trig.cos(t), (t) => cb.trig.sin(t)); // r(t) = (cos(t), sin(t))
 cb.plot.xyplane({size: 2}); // Draws the Cartesian coordinate plane scaled by 2
-cb.plot.definition(r, {size: 2, strokeStyle: "rgb(255, 100, 100)", domain: [0, cb.PI(2)]}); // Plots r(t) scaled by 2 colored light red from t = 0 to t = π/2
+cb.plot.definition(r, {size: 2, strokeStyle: "rgb(255, 100, 100)", domain: [0, cb.PI(2)]}); // Plots r(t) scaled by 2 colored light red from t = 0 to t = 2π
 
 const a = cb.vect.init(1, 2, 3); // Vector a = (1, 2, 3)
 const b = cb.vect.init(4, 5, 6); // Vector b = (4, 5, 6)

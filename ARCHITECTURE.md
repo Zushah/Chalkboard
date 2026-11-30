@@ -1,10 +1,10 @@
 # Chalkboard Architecture
 
-Latest commit: Friday, November 27, 2026, [**`current`**](https://github.com/Zushah/Chalkboard/commit/HEAD).
+Latest commit: Monday, November 30, 2026, [**`current`**](https://github.com/Zushah/Chalkboard/commit/HEAD).
 
-Previous commit: Thursday, November 26, 2026, [**`bf171aa`**](https://github.com/Zushah/Chalkboard/commit/bf171aa).
+Previous commit: Friday, November 27, 2026, [**`e009c4a`**](https://github.com/Zushah/Chalkboard/commit/e009c4a).
 
-Latest release: Monday, November 2, 2026, [**`v3.1.0`**](https://github.com/Zushah/Chalkboard/releases/tag/v3.1.0).
+Latest release: Monday, November 30, 2026, [**`v3.2.0`**](https://github.com/Zushah/Chalkboard/releases/tag/v3.2.0).
 
 ## Contents
 
@@ -60,7 +60,7 @@ Latest release: Monday, November 2, 2026, [**`v3.1.0`**](https://github.com/Zush
 flowchart TB
     APP["User Application"]
     subgraph LIBRARY[" "]
-        CB["Chalkboard v3.1.0"]
+        CB["Chalkboard v3.2.0"]
         ABAL["abal"]
         BOOL["bool"]
         CALC["calc"]
@@ -123,6 +123,7 @@ flowchart TB
         PLOT --> CALC
         PLOT --> COMP
         PLOT --> DIFF
+        PLOT --> NUMB
         PLOT --> REAL
         PLOT --> STAT
         PLOT --> TRIG
@@ -154,7 +155,7 @@ flowchart TB
     APP --> CB
 ```
 
-The application enters through the shared `Chalkboard` API, which exposes all fifteen namespaces. The `Chalkboard v3.1.0` node in the diagram represents not only the library in general but also the root members such as `APPLY`, `REGISTRY`, `PI`, `E`, and `CONTEXT`. It has one outward arrow to each namespace, and inward arrows represent namespace dependencies on root members. Between namespace nodes, an arrow points from the calling namespace to the namespace it uses, and bidirectional arrows indicate calls in both directions. These are possible runtime dependencies visible in the source, not a fixed execution sequence. Application-mediated data transfers are separate, for example, an application can pass a solved ODE to `plot` without `plot` calling `diff`.
+The application enters through the shared `Chalkboard` API, which exposes all fifteen namespaces. The `Chalkboard v3.2.0` node in the diagram represents not only the library in general but also the root members such as `APPLY`, `REGISTRY`, `PI`, `E`, and `CONTEXT`. It has one outward arrow to each namespace, and inward arrows represent namespace dependencies on root members. Between namespace nodes, an arrow points from the calling namespace to the namespace it uses, and bidirectional arrows indicate calls in both directions. These are possible runtime dependencies visible in the source, not a fixed execution sequence. Application-mediated data transfers are separate, for example, an application can pass a solved ODE to `plot.ode`, which draws it without calling `diff`, even though `plot.pde` reads PDE solutions through `diff.snapshot`.
 
 ### 1.2. Shared namespace and public API
 
@@ -200,8 +201,8 @@ Shapes also overlap. A matrix is structurally a tensor and can represent a row o
 | `PI(coefficient = 1)` | Computes a Gauss–Legendre approximation to pi and multiplies it by the coefficient. |
 | `REGISTER(name, func)` | Adds or replaces a numeric callback in `REGISTRY`. |
 | `REGISTRY` | Mutable object of named numeric callbacks consulted by expression parsers. |
-| `VERSION` | Current literal `"3.1.0"`. |
-| `VERSIONALIAS` | Current literal `"Ricci"`. |
+| `VERSION` | Current literal `"3.2.0"`. |
+| `VERSIONALIAS` | Current literal `"Fourier"`. |
 
 `APPLY` handles complex and quaternion components, object-form vectors, arrays interpreted as matrices or recursive tensors, scalars, and finite sets or structures. Applying it to a finite set or structure returns an array of mapped elements; it does not reconstruct operations or a membership predicate. An unenumerated set cannot be mapped this way. Its shape dispatcher does not implement every input coercion accepted by `vect`, including typed-array and string vector inputs.
 
@@ -216,7 +217,7 @@ The strongest boundaries are representation contracts rather than a strict hiera
 - `stat.regression` uses matrix operations and returns a real function record that other function consumers can evaluate or plot.
 - `comp.parse` delegates real subexpressions to `real.parse`.
 - `abal` uses scalar and structured arithmetic from other namespaces and provides set/structure interpretations of their data.
-- `plot` consumes mathematical functions, coordinates, matrices, statistics, calculus results, and sampled differential equations solutions.
+- `plot` consumes mathematical functions, coordinates, matrices, statistics, calculus results, and sampled ODE and PDE solutions.
 
 This is not a directed acyclic dependency graph. `real` and `numb` call each other; vector and matrix operations and conversions cross in both directions; `stat`, `matr`, `tens`, and `abal` have reciprocal uses. A namespace's apparent subject-level position does not establish initialization order or independence.
 
@@ -320,7 +321,7 @@ For registration, name handling, and shared symbolic boundaries, see [§1.16. re
 
 Arity matters for scalar classification. System wrappers check output shape and selected finite values, but do not establish all mathematical domain or regularity conditions. In ODE records, `order` retains the original scalar order, while `dimension` describes the first-order state vector used by solvers; a partial differential equation's `dimension` is its number of spatial dimensions.
 
-Model constructors cover growth equations, linear equations, oscillators, pendulums, Bessel equations, Kepler motion, Lorenz and population systems, and compartment models such as SIR and SEIR. Partial differential equation models cover the heat, wave, advection, advection–diffusion, Laplace, and Poisson equations, as well as nonlinear transport, reaction–diffusion, and wave equations such as Burgers', Gray–Scott, and nonlinear Schrödinger equations, in one or two spatial dimensions, with the dimension as their last parameter. Complex fields are split into real and imaginary component fields. They produce the same records as `init` rather than special solver subclasses, and their coefficients, including position-dependent sources, are fixed when the record is built. Singular model terms, such as division by time in Bessel equations, remain the caller's domain concern.
+Model constructors cover growth equations, linear equations, oscillators, pendulums, Bessel equations, Kepler motion, Lorenz and population systems, and compartment models such as SIR and SEIR. Partial differential equation models cover the heat, wave, advection, advection–diffusion, Laplace, and Poisson equations, as well as nonlinear transport, reaction–diffusion, and wave equations such as Burgers', Gray–Scott, and nonlinear Schrödinger equations, in one or two spatial dimensions, with the dimension as their last parameter. They produce the same records as `init` rather than special solver subclasses, and their coefficients, including position-dependent sources, are fixed when the record is built. Complex fields are split into real and imaginary component fields. Singular model terms, such as division by time in Bessel equations, remain the caller's domain concern.
 
 `solve` provides Euler, midpoint, Heun, Ralston, and default RK4 stepping. Configuration supplies an interval and initial state plus a step size or step count. If `h` is supplied it takes precedence; the implementation derives a step count and adjusts the actual step to cover the interval. The explicit methods advance numeric arrays through shared sequence operations.
 
@@ -386,13 +387,14 @@ The major drawing paths consume different mathematical objects:
 | Plot family | Input and behavior |
 | --- | --- |
 | `definition` | Supported real scalar functions, planar curves, and complex functions; includes inverse/polar choices and complex domain coloring. |
-| Derivatives, integrals, transforms | Tagged functions evaluated through the corresponding calculus routines. |
-| Vectors and fields | Coordinate vectors or supported planar fields drawn as arrows. Some paths read object coordinates directly. |
-| Complex values | Real and imaginary components interpreted as planar coordinates. |
-| Matrices | A planar visualization using the first two rows/columns and vector drawing; not arbitrary matrix rendering. |
-| Statistical plots | Numeric samples, point pairs, or bins built through statistical helpers. |
+| `autocorrelation`, `convolution`, `correlation`, `dfdx`, `d2fdx2`, `Fourier`, `fxdx`, `Laplace`, `Taylor` | Tagged functions evaluated through the corresponding calculus routines. |
+| `vect`, `field` | Coordinate vectors or supported planar fields drawn as arrows. Some paths read object coordinates directly. |
+| `comp` | Real and imaginary components interpreted as planar coordinates. |
+| `matr` | A planar visualization using the first two rows/columns and vector drawing; not arbitrary matrix rendering. |
+| `barplot`, `lineplot`, `scatterplot` | Numeric samples, point pairs, or bins built through statistical helpers. |
 | `ode` | Existing `{ t, y }` solution samples, drawing a component against time or a phase pair selected by `phase`, `i`, and `j`. |
 | `pde` | Partial differential equation solutions at one time, as a profile in one dimension or a heat map of grid cells in two. |
+| `xyplane`, `rOplane` | Cartesian and polar coordinate grids with axes at the configured scale and origin. |
 
 Complex domain coloring samples tiles and by default maps the argument through a cyclic color map and the magnitude to lightness, from black at zeros to white at poles and non-finite values; argument-only and magnitude-only colorings are options. Real function drawing uses finite sampling and discontinuity heuristics. Expensive callbacks can be evaluated repeatedly for drawing and for returned data. Support for a shared three- or four-dimensional function type does not imply a three-dimensional surface renderer.
 
@@ -580,7 +582,7 @@ Tests import `@zushah/chalkboard`, which resolves to the local package's distrib
 
 | Example | Mathematical integration |
 | --- | --- |
-| `./examples/fluid.js` | Grid-based fluid computation and Canvas interaction. |
+| `./examples/fluid.js` | Particles moved through a vector field. |
 | `./examples/hyperbolics.js` | Hyperbolic functions and plotted geometry. |
 | `./examples/isomorphism.js` | Algebraic structures and morphism visualization. |
 | `./examples/mandala.js` | Repeated coordinate and geometric drawing. |
@@ -589,8 +591,9 @@ Tests import `@zushah/chalkboard`, which resolves to the local package's distrib
 | `./examples/newton.js` | Numerical root-finding visualization. |
 | `./examples/ode-study.js` | Interactive ODE models, solver controls, solution analysis, and plots. |
 | `./examples/quat-donut.js` | Quaternion-based rotation and projected animation. |
+| `./examples/reaction-diffusion.js` | Interactive Gray–Scott reaction–diffusion system as a heat map. |
 | `./examples/ricci.js` | Tensor calculus of surface curvature and the Gauss–Bonnet theorem. |
-| `./examples/telemetry.js` | Sampled signals, numerical processing, and visualization. |
+| `./examples/telemetry.js` | Streamed moving averages, deviations, outliers, and polynomial regression. |
 | `./examples/threebody.js` | Coupled gravitational state integration and animated trajectories. |
 
 These examples contain application concerns absent from the library: DOM controls, pointer handling, layout, animation loops, and rendering setup. Their generated HTML wrappers are described below; maintained example code belongs in the JavaScript source files.
